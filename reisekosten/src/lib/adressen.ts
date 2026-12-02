@@ -18,6 +18,8 @@ export interface Vorschlag {
   ref?: unknown;
   /** Ort-/Stadtebene (keine genaue Anschrift) */
   stadt?: boolean;
+  /** [Länge, Breite] – für das Nachschlagen einer fehlenden PLZ */
+  koord?: [number, number];
 }
 
 export interface SuchErgebnis {
@@ -49,6 +51,7 @@ const MITTE: Record<string, [number, number]> = {
 const STADT_TYPEN = ['city', 'town', 'village', 'locality', 'district', 'county'];
 
 interface PhotonFeature {
+  geometry?: { coordinates?: [number, number] };
   properties: {
     name?: string; street?: string; housenumber?: string; postcode?: string; city?: string; district?: string;
     locality?: string; county?: string; state?: string; countrycode?: string; type?: string; osm_key?: string; osm_value?: string;
@@ -60,10 +63,11 @@ export function photonZuVorschlag(f: PhotonFeature): Vorschlag | null {
   const p = f.properties ?? {};
   const typ = p.type ?? '';
   const land = (p.countrycode || 'DE').toUpperCase();
-  const stadt = STADT_TYPEN.includes(typ) || p.osm_key === 'place';
+  // Maßgeblich ist der Typ: Adresspunkte haben oft osm_key "place" (osm_value "house"), sind aber keine Orte
+  const stadt = STADT_TYPEN.includes(typ);
   const strasse = p.street ? [p.street, p.housenumber].filter(Boolean).join(' ') : typ === 'street' ? p.name ?? '' : '';
-  const ort = (stadt ? p.name : '') || p.city || p.locality || p.district || p.county || (typ === 'city' ? p.name : '') || '';
-  const poi = !stadt && typ !== 'street' && !!p.name && p.osm_key !== 'building' && p.name !== p.street;
+  const ort = (stadt ? p.name : '') || p.city || p.locality || p.district || p.county || '';
+  const poi = !stadt && typ !== 'street' && !!p.name && p.osm_key !== 'building' && p.osm_key !== 'place' && p.name !== p.street;
   const bezeichnung = poi ? p.name : undefined;
   if (!ort && !strasse) return null;
   const o: Ort = { bezeichnung, strasse, plz: stadt ? '' : p.postcode ?? '', ort, land };
@@ -71,7 +75,18 @@ export function photonZuVorschlag(f: PhotonFeature): Vorschlag | null {
   const zusatz = [bezeichnung ? strasse : '', [stadt ? '' : p.postcode, titel === ort ? '' : ort].filter(Boolean).join(' '), stadt ? p.state ?? '' : '', countryName(land)]
     .filter(Boolean)
     .join(', ');
-  return { id: `osm-${p.osm_id ?? titel}-${o.plz}`, titel, zusatz, quelle: 'osm', ort: o, stadt };
+  const k = f.geometry?.coordinates;
+  return { id: `osm-${p.osm_id ?? titel}-${o.plz}`, titel, zusatz, quelle: 'osm', ort: o, stadt, koord: k && k.length === 2 ? [k[0], k[1]] : undefined };
+}
+
+/** Fehlende PLZ (und ggf. Ort) über die Koordinate nachschlagen */
+async function photonPlz(koord: [number, number]): Promise<{ plz?: string; ort?: string }> {
+  const q = new URLSearchParams({ lon: String(koord[0]), lat: String(koord[1]), lang: 'de', limit: '1' });
+  const res = await fetch(`https://photon.komoot.io/reverse?${q}`, { signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(5000) : undefined });
+  if (!res.ok) return {};
+  const j = (await res.json()) as { features?: PhotonFeature[] };
+  const p = j.features?.[0]?.properties;
+  return { plz: p?.postcode, ort: p?.city || p?.locality || p?.district };
 }
 
 async function photonSuche(text: string, art: SuchArt, land?: string): Promise<Vorschlag[]> {
@@ -182,7 +197,7 @@ export async function googleDetails(ref: any): Promise<Ort> {
   const ort = (comp('locality') ?? comp('postal_town') ?? comp('administrative_area_level_3') ?? comp('sublocality') ?? comp('administrative_area_level_2'))?.longText ?? '';
   const typen: string[] = place.types ?? [];
   const poi = typen.some((t) => ['establishment', 'point_of_interest', 'airport', 'train_station', 'transit_station', 'lodging'].includes(t));
-  const stadt = typen.some((t) => ['locality', 'political', 'postal_town'].includes(t)) && !route;
+  const stadt = typen.some((t) => ['locality', 'postal_town', 'administrative_area_level_3', 'sublocality'].includes(t)) && !route;
   return {
     bezeichnung: poi && place.displayName ? String(place.displayName) : undefined,
     strasse: route ? [route, nr].filter(Boolean).join(' ') : '',
@@ -210,8 +225,38 @@ export async function sucheAdressen(text: string, art: SuchArt, e: Pick<Einstell
 }
 
 export async function vorschlagDetails(v: Vorschlag): Promise<Ort> {
-  if (v.ort) return v.ort;
+  if (v.ort) {
+    // Genaue Anschrift ohne PLZ: über die Koordinate ergänzen
+    if (!v.stadt && !v.ort.plz && v.koord) {
+      try {
+        const r = await photonPlz(v.koord);
+        return { ...v.ort, plz: r.plz ?? '', ort: v.ort.ort || r.ort || '' };
+      } catch {
+        return v.ort;
+      }
+    }
+    return v.ort;
+  }
   return googleDetails(v.ref);
+}
+
+/**
+ * Übernimmt einen Vorschlag in eine bestehende Ortsangabe: Straße, PLZ, Ort und Land kommen aus dem
+ * Vorschlag. Eine eingetippte Hausnummer bleibt erhalten, wenn der Vorschlag nur die Straße kennt; eine
+ * vorhandene PLZ bleibt nur, wenn der Vorschlag keine liefert und der Ort gleich bleibt.
+ */
+export function vorschlagUebernehmen(aktuell: Ort, o: Ort): Ort {
+  const nr = /\s(\d+\s?[a-zA-Z]?(?:\s?[-/]\s?\d+\s?[a-zA-Z]?)?)\s*$/.exec(' ' + (aktuell.strasse ?? ''))?.[1];
+  const strasse = o.strasse && nr && !/\d/.test(o.strasse) ? `${o.strasse} ${nr}` : o.strasse || aktuell.strasse || '';
+  const gleicherOrt = !!o.ort && (o.ort === aktuell.ort || !aktuell.ort);
+  return {
+    ...aktuell,
+    strasse,
+    plz: o.plz || (gleicherOrt ? aktuell.plz ?? '' : ''),
+    ort: o.ort || aktuell.ort,
+    land: o.land || aktuell.land || 'DE',
+    bezeichnung: aktuell.bezeichnung?.trim() ? aktuell.bezeichnung : o.bezeichnung || aktuell.bezeichnung,
+  };
 }
 
 /** Erster Treffer für einen Ortsnamen (z. B. aus der Spracheingabe), sonst null */

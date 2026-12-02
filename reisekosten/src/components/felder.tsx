@@ -4,7 +4,7 @@ import { useStore } from '../store';
 import { fmtGroesse, istBild, istPdf } from '../lib/images';
 import { android, blobZuBase64 } from '../lib/plattform';
 import { normalize } from '../lib/util';
-import { aktiverAnbieter, QUELLE_TEXT, sucheAdressen, vorschlagDetails, type SuchArt, type Vorschlag } from '../lib/adressen';
+import { aktiverAnbieter, QUELLE_TEXT, sucheAdressen, vorschlagDetails, vorschlagUebernehmen, type SuchArt, type Vorschlag } from '../lib/adressen';
 import { fmtEUR, sumBrutto, UST_LABEL } from '../lib/money';
 import { CountrySelect, Field, Icon, MoneyInput, Segmented, Select, TextInput } from './ui';
 
@@ -176,7 +176,7 @@ export function OrtFelder({ ort, onChange, pflicht, mitAdresse, kurz, labelOrt =
   const set = (p: Partial<Ort>) => onChange({ ...ort, ...p });
   // Auswahl eines Vorschlags übernimmt alle Adressteile gemeinsam; eine eigene Bezeichnung bleibt erhalten
   const uebernehmen = (o: Ort) => {
-    onChange({ ...ort, ...o, bezeichnung: ort.bezeichnung?.trim() ? ort.bezeichnung : o.bezeichnung || ort.bezeichnung });
+    onChange(vorschlagUebernehmen(ort, o));
     if (o.strasse || o.plz) setAdresse(true);
   };
   return (
@@ -214,7 +214,9 @@ export function OrtFelder({ ort, onChange, pflicht, mitAdresse, kurz, labelOrt =
               onAuswahl={(o) => {
                 // anderer Ort gewählt: alte Straße/PLZ nicht stehen lassen
                 const andererOrt = o.ort !== ort.ort;
-                uebernehmen({ ...o, strasse: o.strasse || (andererOrt ? '' : ort.strasse), plz: o.plz || (andererOrt ? '' : ort.plz) });
+                const basis = andererOrt && !o.strasse ? { ...ort, strasse: '', plz: '' } : ort;
+                onChange(vorschlagUebernehmen(basis, o));
+                if (o.strasse || o.plz) setAdresse(true);
               }}
               autoComplete="off"
             />

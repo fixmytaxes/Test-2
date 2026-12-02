@@ -6,7 +6,7 @@ import { sicherungEinlesen, sicherungErstellen } from '../lib/backup';
 import { KM_LABEL, KONTO_LABEL, standardKonten } from '../lib/defaults';
 import { herunterladen, serverStatus } from '../lib/export';
 import { AdressEingabe } from '../components/felder';
-import { testeAnbieter } from '../lib/adressen';
+import { testeAnbieter, vorschlagUebernehmen } from '../lib/adressen';
 import { RECHTSFORMEN } from '../lib/steuer';
 import { fmtEUR, fmtNum2 } from '../lib/money';
 import { alleTabellen, EINGEBAUTE_TABELLEN, INLAND_GESETZLICH, parseTabelle } from '../lib/rates';
@@ -37,7 +37,7 @@ export function Einstellungen() {
           {(id) => <TextInput id={id} value={e.firma.name} onChange={(v) => firma({ name: v })} autoComplete="organization" />}
         </Field>
         <Field label="Straße, Hausnr." hinweis="Beim Tippen erscheinen Adressvorschläge – Auswahl übernimmt PLZ und Ort.">
-          {(id) => <AdressEingabe id={id} art="adresse" land={e.firma.land} value={e.firma.strasse} onChange={(v) => firma({ strasse: v })} onAuswahl={(o) => firma({ strasse: o.strasse || e.firma.strasse, plz: o.plz || e.firma.plz, ort: o.ort || e.firma.ort, land: o.land || 'DE' })} />}
+          {(id) => <AdressEingabe id={id} art="adresse" land={e.firma.land} value={e.firma.strasse} onChange={(v) => firma({ strasse: v })} onAuswahl={(o) => { const n = vorschlagUebernehmen({ strasse: e.firma.strasse, plz: e.firma.plz, ort: e.firma.ort, land: e.firma.land }, o); firma({ strasse: n.strasse ?? '', plz: n.plz ?? '', ort: n.ort, land: n.land }); }} />}
         </Field>
         <div className="ort-zeile">
           <Field label="PLZ" className="plz">
@@ -89,7 +89,7 @@ export function Einstellungen() {
                 land={e.wohnung.land}
                 value={e.wohnung.strasse ?? ''}
                 onChange={(v) => aendern((x) => ({ ...x, wohnung: { ...x.wohnung, strasse: v } }))}
-                onAuswahl={(o) => aendern((x) => ({ ...x, wohnung: { ...x.wohnung, strasse: o.strasse || x.wohnung.strasse, plz: o.plz || x.wohnung.plz, ort: o.ort || x.wohnung.ort, land: o.land || 'DE' } }))}
+                onAuswahl={(o) => aendern((x) => ({ ...x, wohnung: { ...vorschlagUebernehmen(x.wohnung, o), bezeichnung: undefined } }))}
               />
             )}
           </Field>
