@@ -11,9 +11,10 @@ import { Badge, Field, Hinweis, Icon, Modal, Section, Segmented, TextArea, TextI
 import { navigate } from '../router';
 import { PdfButtons, SendenDialog, StornoDialog } from './editor/Aktionen';
 import { Bewirtungen, Korrekturen, WeitereKosten } from './editor/Kosten';
-import { Strecken } from './editor/Strecken';
+import { Strecken, streckenAbgleichen } from './editor/Strecken';
 import { Uebernachtungen } from './editor/Uebernachtungen';
 import { Verpflegung } from './editor/Verpflegung';
+import { SpracheDialog } from './editor/SpracheDialog';
 
 export const STATUS_BADGE: Record<Reise['status'], 'neutral' | 'ok' | 'warn' | 'info' | 'aus'> = {
   entwurf: 'warn',
@@ -27,7 +28,7 @@ export function ReiseEditor({ id }: { id: string }) {
   const { einstellungen: e } = store;
   const gespeichert = store.reisen.find((x) => x.id === id);
   const [r, setR] = useState<Reise | undefined>(gespeichert);
-  const [dialog, setDialog] = useState<null | 'abschluss' | 'senden' | 'storno' | 'stornoSenden' | 'loeschen'>(null);
+  const [dialog, setDialog] = useState<null | 'abschluss' | 'senden' | 'storno' | 'stornoSenden' | 'loeschen' | 'sprache' | 'spracheSofort'>(null);
   const timer = useRef<number>();
   const offen = useRef<Reise>();
 
@@ -100,7 +101,24 @@ export function ReiseEditor({ id }: { id: string }) {
             {r.ersetzt && <span className="muted">ersetzt Nr. {r.ersetzt}</span>}
           </div>
         </div>
+        {!ro && (
+          <button type="button" className="btn btn-klein" onClick={() => setDialog('sprache')} title="Angaben per Spracheingabe ergänzen">
+            <Icon name="mic" size={16} /> Sprache
+          </button>
+        )}
       </div>
+
+      {!ro && !r.name.trim() && !r.anlass.trim() && !r.ziel.ort.trim() && !r.strecken.length && (
+        <div className="sprach-karte">
+          <button type="button" className="mikro-btn" onClick={() => setDialog('spracheSofort')} aria-label="Reise per Sprache erfassen">
+            <Icon name="mic" size={26} />
+          </button>
+          <div>
+            <strong>Reise per Sprache erfassen</strong>
+            <p>Erzählen Sie kurz, wann, wohin, wozu und womit Sie reisen – die App füllt die Felder vor.</p>
+          </div>
+        </div>
+      )}
 
       {ro && <StatusBanner r={r} onSenden={() => setDialog('senden')} onStorno={() => setDialog('storno')} onStornoSenden={() => setDialog('stornoSenden')} />}
 
@@ -118,7 +136,7 @@ export function ReiseEditor({ id }: { id: string }) {
               <legend>
                 Reiseziel <span className="muted">(Tätigkeitsort)</span>
               </legend>
-              <OrtFelder ort={r.ziel} onChange={(o) => set({ ziel: o })} pflicht mitAdresse mitBezeichnung="Bezeichnung (Kunde, Veranstaltung, Messe)" />
+              <OrtFelder ort={r.ziel} onChange={(o) => update((x) => streckenAbgleichen(x, { ...x, ziel: o }, e))} pflicht mitAdresse mitBezeichnung="Bezeichnung (Kunde, Veranstaltung, Messe)" />
             </fieldset>
             <Field label="Startpunkt der Reise">
               {() => (
@@ -126,7 +144,7 @@ export function ReiseEditor({ id }: { id: string }) {
                   klein
                   label="Startpunkt"
                   value={r.start.typ}
-                  onChange={(v) => set({ start: { typ: v, ort: v === 'abweichend' ? r.start.ort ?? { ort: '', land: 'DE' } : r.start.ort } })}
+                  onChange={(v) => update((x) => streckenAbgleichen(x, { ...x, start: { typ: v, ort: v === 'abweichend' ? x.start.ort ?? { ort: '', land: 'DE' } : x.start.ort } }, e))}
                   options={[
                     { value: 'firmensitz', label: 'Firmensitz' },
                     { value: 'wohnung', label: 'Wohnung' },
@@ -136,7 +154,7 @@ export function ReiseEditor({ id }: { id: string }) {
               )}
             </Field>
             {r.start.typ === 'abweichend' ? (
-              <OrtFelder ort={r.start.ort ?? { ort: '', land: 'DE' }} onChange={(o) => set({ start: { typ: 'abweichend', ort: o } })} pflicht mitAdresse />
+              <OrtFelder ort={r.start.ort ?? { ort: '', land: 'DE' }} onChange={(o) => update((x) => streckenAbgleichen(x, { ...x, start: { typ: 'abweichend', ort: o } }, e))} pflicht mitAdresse />
             ) : (
               <p className="klein-hinweis">
                 {r.start.typ === 'firmensitz'
@@ -240,6 +258,18 @@ export function ReiseEditor({ id }: { id: string }) {
           onDone={(neuId) => {
             setDialog(null);
             if (neuId) navigate('/reise/' + neuId);
+          }}
+        />
+      )}
+      {(dialog === 'sprache' || dialog === 'spracheSofort') && (
+        <SpracheDialog
+          r={r}
+          sofortStarten={dialog === 'spracheSofort'}
+          onClose={() => setDialog(null)}
+          onUebernehmen={(fn) => {
+            update(fn);
+            setDialog(null);
+            store.toast('Angaben übernommen – bitte prüfen und Ankunftszeiten ergänzen', 'ok');
           }}
         />
       )}

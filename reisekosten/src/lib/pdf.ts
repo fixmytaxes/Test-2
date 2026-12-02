@@ -5,7 +5,7 @@
 import { AFRelationship, PDFDocument, PDFFont, PDFName, PDFPage, StandardFonts, degrees, rgb, type RGB } from 'pdf-lib';
 import type { Anhang, Cent, Reise } from '../types';
 import { countryName } from '../data/countries';
-import { datePart, fmtDate, fmtDateTime, fmtHours, fmtIsoLocal, timePart } from './dates';
+import { datePart, fmtDate, fmtDateTime, fmtHours, fmtIsoLocal, timePart, nachAbfahrt } from './dates';
 import { KOSTEN_KATEGORIEN, KOSTENART_LABEL, VERKEHRSMITTEL, KONTO_LABEL } from './defaults';
 import { fmtDecimal, fmtEUR, fmtNum2, splitBrutto, sumBrutto, UST_KURZ, UST_LABEL } from './money';
 import { BEREICH_LABEL, kmBetrag, type Abrechnung } from './totals';
@@ -223,8 +223,10 @@ class Schreiber {
   }
 }
 
-const ortKurz = (o: { ort?: string; land?: string; plz?: string }) =>
-  o.ort ? `${o.plz ? o.plz + ' ' : ''}${o.ort}${o.land && o.land !== 'DE' ? ` (${countryName(o.land)})` : ''}` : '';
+const ortKurz = (o: { ort?: string; land?: string; plz?: string; strasse?: string; bezeichnung?: string }) =>
+  o.ort
+    ? `${o.bezeichnung ? o.bezeichnung + ', ' : ''}${o.strasse ? o.strasse + ', ' : ''}${o.plz ? o.plz + ' ' : ''}${o.ort}${o.land && o.land !== 'DE' ? ` (${countryName(o.land)})` : ''}`
+    : '';
 
 const adresse = (o: { bezeichnung?: string; strasse?: string; plz?: string; ort?: string; land?: string }) =>
   [o.bezeichnung, o.strasse, [o.plz, o.ort].filter(Boolean).join(' '), o.land && o.land !== 'DE' ? countryName(o.land) : ''].filter(Boolean).join(', ');
@@ -258,7 +260,7 @@ export async function erzeugePdf(a: Abrechnung, opt: PdfOptionen): Promise<Uint8
     anlagen.push({ anhang: an, nr, text });
   };
   r.anlassDokumente.forEach((d) => anlage(d, 'Nachweis Reiseanlass'));
-  const strecken = [...r.strecken].sort((x, y) => (x.abfahrt || '').localeCompare(y.abfahrt || ''));
+  const strecken = [...r.strecken].sort(nachAbfahrt);
   strecken.forEach((l, i) => l.belege.forEach((b) => anlage(b, `Beleg zu Teilstrecke ${i + 1}: ${l.von.ort} – ${l.nach.ort}`)));
   const uebs = [...r.uebernachtungen].sort((x, y) => (x.anreise || '').localeCompare(y.anreise || ''));
   uebs.forEach((u, i) => u.belege.forEach((b) => anlage(b, `Rechnung Übernachtung 2.${i + 1}: ${u.bezeichnung}`)));

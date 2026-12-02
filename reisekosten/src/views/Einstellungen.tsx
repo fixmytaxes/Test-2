@@ -5,6 +5,8 @@ import { countryOptions } from '../data/countries';
 import { sicherungEinlesen, sicherungErstellen } from '../lib/backup';
 import { KM_LABEL, KONTO_LABEL, standardKonten } from '../lib/defaults';
 import { herunterladen, serverStatus } from '../lib/export';
+import { AdressEingabe } from '../components/felder';
+import { testeAnbieter } from '../lib/adressen';
 import { fmtEUR, fmtNum2 } from '../lib/money';
 import { alleTabellen, EINGEBAUTE_TABELLEN, INLAND_GESETZLICH, parseTabelle } from '../lib/rates';
 import { normalize } from '../lib/util';
@@ -33,7 +35,9 @@ export function Einstellungen() {
         <Field label="Name des Unternehmens" pflicht>
           {(id) => <TextInput id={id} value={e.firma.name} onChange={(v) => firma({ name: v })} autoComplete="organization" />}
         </Field>
-        <Field label="Straße, Hausnr.">{(id) => <TextInput id={id} value={e.firma.strasse} onChange={(v) => firma({ strasse: v })} />}</Field>
+        <Field label="Straße, Hausnr." hinweis="Beim Tippen erscheinen Adressvorschläge – Auswahl übernimmt PLZ und Ort.">
+          {(id) => <AdressEingabe id={id} art="adresse" land={e.firma.land} value={e.firma.strasse} onChange={(v) => firma({ strasse: v })} onAuswahl={(o) => firma({ strasse: o.strasse || e.firma.strasse, plz: o.plz || e.firma.plz, ort: o.ort || e.firma.ort, land: o.land || 'DE' })} />}
+        </Field>
         <div className="ort-zeile">
           <Field label="PLZ" className="plz">
             {(id) => <TextInput id={id} value={e.firma.plz} onChange={(v) => firma({ plz: v })} inputMode="numeric" />}
@@ -76,7 +80,18 @@ export function Einstellungen() {
         </Field>
         <fieldset className="gruppe">
           <legend>Wohnanschrift (für Reisen ab Wohnung)</legend>
-          <Field label="Straße, Hausnr.">{(id) => <TextInput id={id} value={e.wohnung.strasse} onChange={(v) => aendern((x) => ({ ...x, wohnung: { ...x.wohnung, strasse: v } }))} />}</Field>
+          <Field label="Straße, Hausnr.">
+            {(id) => (
+              <AdressEingabe
+                id={id}
+                art="adresse"
+                land={e.wohnung.land}
+                value={e.wohnung.strasse ?? ''}
+                onChange={(v) => aendern((x) => ({ ...x, wohnung: { ...x.wohnung, strasse: v } }))}
+                onAuswahl={(o) => aendern((x) => ({ ...x, wohnung: { ...x.wohnung, strasse: o.strasse || x.wohnung.strasse, plz: o.plz || x.wohnung.plz, ort: o.ort || x.wohnung.ort, land: o.land || 'DE' } }))}
+              />
+            )}
+          </Field>
           <div className="ort-zeile">
             <Field label="PLZ" className="plz">
               {(id) => <TextInput id={id} value={e.wohnung.plz} onChange={(v) => aendern((x) => ({ ...x, wohnung: { ...x.wohnung, plz: v } }))} inputMode="numeric" />}
@@ -116,6 +131,8 @@ export function Einstellungen() {
         <Checkbox checked={e.datev.xmlSeparat} onChange={(v) => datev({ xmlSeparat: v })} label="XML zusätzlich als eigene Datei senden" hinweis="Die XML steckt bereits in der PDF (ZUGFeRD/Factur-X). Als zusätzliche Datei legt DATEV einen zweiten Beleg an." />
         <ServerEinstellungen e={e} aendern={aendern} />
       </Section>
+
+      <AdressEinstellungen e={e} aendern={aendern} />
 
       <Section titel="Buchhaltung" icon="receipt" untertitel="Kontenvorschläge für Berechnungsteil und E-Rechnung" offen={false}>
         <Field label="Kontenrahmen">
@@ -322,6 +339,66 @@ function ServerEinstellungen({ e, aendern }: { e: E; aendern: (fn: (x: E) => E) 
       </button>
       {status && <p className="klein-hinweis">{status}</p>}
     </fieldset>
+  );
+}
+
+function AdressEinstellungen({ e, aendern }: { e: E; aendern: (fn: (x: E) => E) => void }) {
+  const [status, setStatus] = useState<string | null>(null);
+  const [testet, setTestet] = useState(false);
+  const a = e.adressen;
+  const setze = (p: Partial<E['adressen']>) => aendern((x) => ({ ...x, adressen: { ...x.adressen, ...p } }));
+  return (
+    <Section titel="Adressvorschläge" icon="map" untertitel={a.anbieter === 'google' ? (a.googleKey ? 'Google Maps' : 'Google Maps – Schlüssel fehlt') : a.anbieter === 'osm' ? 'OpenStreetMap' : 'aus'}>
+      <p className="klein-hinweis">Beim Tippen von Straße oder Ort erscheinen passende Adressen. Eine Auswahl übernimmt Straße, PLZ, Ort und Land gemeinsam – Tippfehler bei der PLZ sind damit ausgeschlossen. Die eingegebenen Suchbegriffe werden dazu an den gewählten Dienst übertragen.</p>
+      <Field label="Anbieter">
+        {() => (
+          <Segmented
+            klein
+            label="Anbieter der Adressvorschläge"
+            value={a.anbieter}
+            onChange={(v) => setze({ anbieter: v })}
+            options={[
+              { value: 'google', label: 'Google Maps' },
+              { value: 'osm', label: 'OpenStreetMap' },
+              { value: 'aus', label: 'Aus' },
+            ]}
+          />
+        )}
+      </Field>
+      {a.anbieter === 'google' && (
+        <>
+          <Field label="Google-API-Schlüssel" hinweis="Wird nur auf diesem Gerät gespeichert. Änderungen wirken nach einem Neustart der App.">
+            {(id) => <TextInput id={id} value={a.googleKey} onChange={(v) => setze({ googleKey: v.trim() })} placeholder="AIza…" autoComplete="off" />}
+          </Field>
+          <details className="ust-details">
+            <summary>So erhalten Sie einen Schlüssel</summary>
+            <ol className="rechtliches">
+              <li>In der Google Cloud Console ein Projekt anlegen und ein Abrechnungskonto hinterlegen (Google gewährt ein monatliches Freikontingent).</li>
+              <li>Die APIs <strong>Maps JavaScript API</strong> und <strong>Places API (New)</strong> aktivieren.</li>
+              <li>Unter „Anmeldedaten“ einen API-Schlüssel erstellen und auf diese beiden APIs beschränken.</li>
+              <li>Website-Beschränkung setzen: die Adresse Ihrer Web-App und für die Android-App <code>https://appassets.androidplatform.net/*</code>.</li>
+            </ol>
+          </details>
+          {!a.googleKey && <Hinweis art="info">Ohne Schlüssel verwendet die App OpenStreetMap.</Hinweis>}
+        </>
+      )}
+      {a.anbieter === 'osm' && <p className="klein-hinweis">OpenStreetMap-Daten über den frei nutzbaren Dienst Photon (komoot), ohne Anmeldung. Für Unternehmensadressen in Deutschland meist vollständig, im Zweifel Google verwenden.</p>}
+      {a.anbieter !== 'aus' && (
+        <button
+          type="button"
+          className="btn"
+          disabled={testet}
+          onClick={async () => {
+            setTestet(true);
+            setStatus(await testeAnbieter(e));
+            setTestet(false);
+          }}
+        >
+          <Icon name="map" /> {testet ? 'Wird geprüft …' : 'Adresssuche testen'}
+        </button>
+      )}
+      {status && <p className="klein-hinweis">{status}</p>}
+    </Section>
   );
 }
 

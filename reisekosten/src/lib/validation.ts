@@ -1,6 +1,6 @@
 // Pflichtangaben (gesetzliche Mindestanforderungen an den Reisekostennachweis) und Hinweise.
 import type { Einstellungen, Reise } from '../types';
-import { datePart, toMs } from './dates';
+import { datePart, nachAbfahrt, toMs } from './dates';
 import { sumBrutto } from './money';
 
 export interface Meldung {
@@ -30,7 +30,7 @@ export function pruefeReise(r: Reise, e: Einstellungen): Pruefung {
   if (r.start.typ === 'wohnung' && !e.wohnung.ort.trim()) W('Wohnanschrift ist in den Einstellungen nicht hinterlegt', 'sec-reise');
 
   if (!r.strecken.length) F('Mindestens eine Teilstrecke mit Abfahrt und Ankunft erfassen', 'sec-strecken');
-  const sorted = [...r.strecken].sort((a, b) => (a.abfahrt || '').localeCompare(b.abfahrt || ''));
+  const sorted = [...r.strecken].sort(nachAbfahrt);
   sorted.forEach((s, i) => {
     const n = `Teilstrecke ${r.strecken.indexOf(s) + 1}`;
     const z = 'leg-' + s.id;

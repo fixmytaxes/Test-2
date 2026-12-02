@@ -7,6 +7,8 @@ export interface AndroidBruecke {
   /** JSON: { files: [{ name, mime, base64 }], subject, text, email } – true, wenn ein Ziel gewählt werden konnte */
   shareFiles(json: string): boolean;
   appVersion?(): string;
+  /** Startet die Spracherkennung des Systems; Ergebnis über window.__reisekostenSprache */
+  startSpeech?(): boolean;
 }
 
 declare global {

@@ -8,6 +8,7 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.speech.RecognizerIntent;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -46,6 +47,7 @@ public class MainActivity extends Activity {
     private static final String START = "https://" + HOST + "/index.html";
     private static final int REQ_DATEI = 1;
     private static final int REQ_SPEICHERN = 2;
+    private static final int REQ_SPRACHE = 3;
 
     private WebView webView;
     private ValueCallback<Uri[]> dateiCallback;
@@ -267,6 +269,13 @@ public class MainActivity extends Activity {
                 dateiCallback.onReceiveValue(ergebnis);
                 dateiCallback = null;
             }
+        } else if (requestCode == REQ_SPRACHE) {
+            String text = null;
+            if (resultCode == RESULT_OK && data != null) {
+                ArrayList<String> treffer = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (treffer != null && !treffer.isEmpty()) text = treffer.get(0);
+            }
+            spracheZurueck(text, null);
         } else if (requestCode == REQ_SPEICHERN) {
             byte[] bytes = zuSpeichern;
             zuSpeichern = null;
@@ -287,6 +296,14 @@ public class MainActivity extends Activity {
         } else {
             super.onActivityResult(requestCode, resultCode, data);
         }
+    }
+
+    /** Ergebnis der Spracherkennung an die Oberfläche geben */
+    private void spracheZurueck(String text, String fehler) {
+        String js = "window.__reisekostenSprache && window.__reisekostenSprache("
+                + (text == null ? "null" : JSONObject.quote(text)) + ","
+                + (fehler == null ? "null" : JSONObject.quote(fehler)) + ")";
+        webView.evaluateJavascript(js, null);
     }
 
     // ------------------------------------------------------------------
@@ -322,7 +339,30 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String appVersion() {
-            return "1.0";
+            return "1.1";
+        }
+
+        /** Öffnet die Spracheingabe des Systems (Google). Benötigt keine eigene Mikrofon-Berechtigung. */
+        @JavascriptInterface
+        public boolean startSpeech() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                    i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                    i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE");
+                    i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Erzählen Sie von Ihrer Reise");
+                    i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+                    i.putExtra("android.speech.extra.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 4000L);
+                    i.putExtra("android.speech.extra.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 4000L);
+                    try {
+                        startActivityForResult(i, REQ_SPRACHE);
+                    } catch (Exception e) {
+                        spracheZurueck(null, "Keine Spracherkennung auf diesem Gerät gefunden (Google-App installieren) – bitte die Diktierfunktion der Tastatur nutzen.");
+                    }
+                }
+            });
+            return true;
         }
 
         @JavascriptInterface

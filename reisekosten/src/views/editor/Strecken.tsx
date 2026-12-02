@@ -1,61 +1,13 @@
-import type { Einstellungen, Kostenart, Ort, Reise, Richtung, Teilstrecke, Verkehrsmittel } from '../../types';
+import type { Einstellungen, Kostenart, Reise, Teilstrecke, Verkehrsmittel } from '../../types';
 import { countryName } from '../../data/countries';
-import { fmtHours, hoursBetween, toMs } from '../../lib/dates';
+import { fmtHours, hoursBetween, nachAbfahrt, toMs } from '../../lib/dates';
 import { KOSTENART_LABEL, VERKEHRSMITTEL, VERKEHRSMITTEL_ORDER } from '../../lib/defaults';
 import { fmtEUR, fmtNum2, sumBrutto } from '../../lib/money';
 import { kmBetrag } from '../../lib/totals';
-import { uid } from '../../lib/util';
+import { neueStrecke, rueckreise } from '../../lib/strecken';
+export { neueStrecke, rueckreise, startOrt, streckenAbgleichen, vollOrt } from '../../lib/strecken';
 import { Anhaenge, BetragEditor, BezahltWahl, mapsLink, OrtFelder } from '../../components/felder';
 import { DateTimeInput, DecimalInput, Field, Hinweis, Icon, Section, Segmented, TextInput } from '../../components/ui';
-
-export function startOrt(r: Reise, e: Einstellungen): Ort {
-  if (r.start.typ === 'abweichend' && r.start.ort) return { ...r.start.ort, bezeichnung: undefined };
-  if (r.start.typ === 'wohnung') return { strasse: e.wohnung.strasse, plz: e.wohnung.plz, ort: e.wohnung.ort, land: e.wohnung.land || 'DE' };
-  return { strasse: e.firma.strasse, plz: e.firma.plz, ort: e.firma.ort, land: e.firma.land || 'DE' };
-}
-
-// Teilstrecken übernehmen nur Ort und Land; die Anschrift kann je Strecke ergänzt werden
-const kurzOrt = (o: Ort): Ort => ({ ort: o.ort, land: o.land || 'DE' });
-
-export function neueStrecke(r: Reise, e: Einstellungen, richtung?: Richtung): Teilstrecke {
-  const sorted = [...r.strecken].sort((a, b) => (a.abfahrt || '').localeCompare(b.abfahrt || ''));
-  const prev = sorted[sorted.length - 1];
-  const vm: Verkehrsmittel = prev?.verkehrsmittel ?? 'pkw';
-  const info = VERKEHRSMITTEL[vm];
-  const zielLand = r.ziel.land || 'DE';
-  return {
-    id: uid(),
-    richtung: richtung ?? prev?.richtung ?? 'hin',
-    von: prev ? { ...prev.nach } : kurzOrt(startOrt(r, e)),
-    nach: prev ? { ort: '', land: zielLand } : kurzOrt(r.ziel),
-    verkehrsmittel: vm,
-    abfahrt: prev?.ankunft ?? '',
-    ankunft: '',
-    kostenart: info.kostenart,
-    betraege: [],
-    bezahlt: 'privat',
-    belege: [],
-  };
-}
-
-/** Legt die Rückreise als umgekehrte Hinreise an */
-export function rueckreise(r: Reise): Teilstrecke[] {
-  const hin = r.strecken.filter((s) => s.richtung === 'hin').sort((a, b) => (a.abfahrt || '').localeCompare(b.abfahrt || ''));
-  return hin.reverse().map((s) => ({
-    id: uid(),
-    richtung: 'rueck' as const,
-    von: { ...s.nach },
-    nach: { ...s.von },
-    verkehrsmittel: s.verkehrsmittel,
-    abfahrt: '',
-    ankunft: '',
-    kostenart: s.kostenart,
-    km: s.kostenart === 'km' ? s.km : undefined,
-    betraege: s.kostenart === 'beleg' ? [{ ust: s.betraege[0]?.ust ?? VERKEHRSMITTEL[s.verkehrsmittel].ust, bruttoCent: 0 }] : [],
-    bezahlt: s.bezahlt,
-    belege: [],
-  }));
-}
 
 export function Strecken({ r, e, ro, update }: { r: Reise; e: Einstellungen; ro: boolean; update: (fn: (r: Reise) => Reise) => void }) {
   const setze = (id: string, p: Partial<Teilstrecke>) => update((x) => ({ ...x, strecken: x.strecken.map((s) => (s.id === id ? { ...s, ...p } : s)) }));
@@ -63,10 +15,10 @@ export function Strecken({ r, e, ro, update }: { r: Reise; e: Einstellungen; ro:
     const vm = VERKEHRSMITTEL[s.verkehrsmittel];
     return t + (s.kostenart === 'km' ? kmBetrag(s.km, e.kmSaetze[vm.km ?? 'pkw']) : s.kostenart === 'beleg' ? sumBrutto(s.betraege) : 0);
   }, 0);
-  const sorted = [...r.strecken].sort((a, b) => (a.abfahrt || '9').localeCompare(b.abfahrt || '9'));
+  const sorted = [...r.strecken].sort(nachAbfahrt);
   const hatHin = r.strecken.some((s) => s.richtung === 'hin');
   const hatRueck = r.strecken.some((s) => s.richtung === 'rueck');
-  const route = sorted.length ? [sorted[0].von.ort, ...sorted.map((s) => s.nach.ort)].filter(Boolean) : [];
+  const route = sorted.length ? [sorted[0].von.ort, ...sorted.map((s) => s.nach.ort)].filter((o, i, a) => o && o !== a[i - 1]) : [];
 
   return (
     <Section id="sec-strecken" titel="Fahrten & Teilstrecken" icon="car" anzahl={r.strecken.length} summe={fmtEUR(summe)} untertitel="Hinreise, Fahrten vor Ort und Rückreise">
@@ -130,7 +82,7 @@ function StreckenKarte({ s, nr, e, ro, setze, entfernen }: { s: Teilstrecke; nr:
         <span className="karte-nr">{nr}</span>
         <div className="karte-titel">
           <strong>
-            {s.von.ort || 'Start'} <Icon name="arrow" size={14} /> {s.nach.ort || 'Ziel'}
+            {s.von.ort || s.von.bezeichnung || 'Start'} <Icon name="arrow" size={14} /> {s.nach.ort || s.nach.bezeichnung || 'Ziel'}
           </strong>
           <small>
             {vm.label}

@@ -15,6 +15,7 @@ Die App läuft im Browser auf Smartphone, Tablet und PC und lässt sich auf dem 
 
 So arbeitet die Android-App:
 - **Belege**: „Foto“ öffnet die Kamera, „Datei“ den Dateiauswahl-Dialog mit Kamera-Option. Fotos werden verkleinert und in der App gespeichert.
+- **Spracheingabe**: Das Mikrofon öffnet die Spracheingabe von Android (Google). Die App braucht dafür keine eigene Mikrofon-Berechtigung. Nach einer Sprechpause erneut tippen, um weiterzusprechen.
 - **An DATEV senden**: „Mit E-Mail-App senden“ öffnet Gmail, Outlook oder eine andere Mail-App. Empfänger (DATEV-Upload-Adresse), Betreff, Text und die PDF sind bereits eingetragen; ein Server ist nicht nötig. Nach dem Versand „Versendet – als eingereicht markieren“ tippen. Ist ein Versand-Server eingerichtet, sendet die App auch direkt.
 - **PDF öffnen** zeigt die Abrechnung im PDF-Viewer des Geräts. Herunterladen, XML und Datensicherung öffnen den Android-Dialog „Speichern unter“, z. B. für „Downloads“ oder Google Drive.
 - Die **Zurück-Taste** schließt zuerst offene Dialoge.
@@ -39,6 +40,12 @@ Gebaut wird die App mit `python3 tools/build_android.py`, ohne Android Studio; d
 - **Bewirtungen** getrennt mit Anlass, Teilnehmern und Trinkgeld; 70/30-Aufteilung, seit 2026 7 % (Speisen) / 19 % (Getränke)
 - **Kürzungen & Erstattungen**: Erstattungen/Zuschüsse Dritter, private Anteile, erhaltene Vorschüsse
 - Belege und Dokumente per **Datei-Upload oder Kamera**. Fotos werden automatisch verkleinert.
+- **Adressen übernehmen**: Die erste Teilstrecke übernimmt Startpunkt (Firmensitz, Wohnung oder abweichende Adresse) und Reiseziel mit vollständiger Anschrift. Weitere Strecken beginnen am vorherigen Ziel und führen zum Reiseziel bzw. auf der Rückreise zum Startpunkt. Alles bleibt änderbar. Ändert man später Ziel oder Startpunkt, ziehen Strecken mit der bisherigen Adresse automatisch mit.
+- **Adressvorschläge beim Tippen** (Straße oder Ort, auch in den Einstellungen): Eine Auswahl übernimmt Straße, Hausnummer, PLZ, Ort und Land gemeinsam, sodass keine falsche PLZ entstehen kann. Anbieter ist **Google Maps** mit eigenem API-Schlüssel, ohne Schlüssel **OpenStreetMap** (Photon); abschaltbar.
+- **Spracheingabe**: Beim Anlegen einer Reise (und jederzeit über „Sprache“) erzählt man frei, z. B. *„Am 9. November fahre ich um 6 Uhr mit dem Auto nach Frankfurt, fliege dann nach Wien und fahre mit dem Mietwagen weiter nach Innsbruck zum Steuerfachkongress. Zwei Nächte im Hotel am Congress mit Frühstück. Rückreise am 11. November um 8 Uhr.“*
+  - Die App erkennt Name, Anlass, Reiseziel (mit Land), Startpunkt, Datum und Uhrzeit von Hin- und Rückreise, Teilstrecken mit Verkehrsmitteln, Kilometer, Preise, Übernachtung und Gebühren.
+  - Vor der Übernahme zeigt sie alles zur Bestätigung an; bereits ausgefüllte Felder werden nur auf Wunsch überschrieben.
+  - Die Auswertung läuft lokal auf dem Gerät (regelbasiert, ohne KI-Dienst). Die Spracherkennung selbst übernimmt der Browser (Chrome, Edge, Safari) bzw. unter Android die Spracheingabe des Systems. Ohne Mikrofon-Unterstützung hilft die Diktierfunktion der Tastatur.
 - Pflichtangaben (gesetzliche Mindestanforderungen) sind mit `*` markiert. Vor dem Abschluss prüft die App die Vollständigkeit und weist auf fehlende Belege hin.
 
 **Verpflegungsmehraufwand**
@@ -100,6 +107,15 @@ Das XML folgt der **UN/CEFACT Cross Industry Invoice (CII D16B)** nach **EN 1693
 | Bereits bezahlt | vom Unternehmen direkt bezahlte Beträge und Vorschüsse; Zahlbetrag = Auszahlung an den Reisenden |
 
 Geprüft wird das XML gegen das offizielle Factur-X-Schema (XSD, Profil EN 16931) und die Summenregeln der EN 16931 (u. a. BR-CO-10 bis BR-CO-17). Die PDF ist **keine zertifizierte PDF/A-3**: Standardschriften werden nicht eingebettet, und hochgeladene Belege können beliebige PDFs sein. Leser von ZUGFeRD-/Factur-X-Dateien finden das eingebettete XML dennoch.
+
+## Adressvorschläge mit Google Maps einrichten
+
+1. In der [Google Cloud Console](https://console.cloud.google.com/) ein Projekt anlegen und ein Abrechnungskonto hinterlegen (Google gewährt ein monatliches Freikontingent).
+2. **Maps JavaScript API** und **Places API (New)** aktivieren.
+3. Unter *Anmeldedaten* einen API-Schlüssel erstellen, auf diese beiden APIs beschränken und als Website-Beschränkung die Adresse der Web-App sowie für die Android-App `https://appassets.androidplatform.net/*` eintragen.
+4. Den Schlüssel in der App unter *Einstellungen → Adressvorschläge* eintragen, Anbieter „Google Maps“ wählen und „Adresssuche testen“ tippen. Ein geänderter Schlüssel wirkt nach einem Neustart der App.
+
+Ohne Schlüssel oder bei einer Störung nutzt die App OpenStreetMap über den freien Dienst Photon (komoot). Die eingegebenen Suchbegriffe gehen jeweils an den gewählten Dienst.
 
 ## DATEV Upload-Mail einrichten
 
@@ -165,6 +181,9 @@ reisekosten/
   src/lib/rates.ts        Pauschalen-Tabellen, Städte, Luxemburg-/Mutterland-Regel, Import
   src/lib/totals.ts       Positionen, Summen, Umsatzsteuer, Auszahlung
   src/lib/xml.ts          E-Rechnung (CII/EN 16931)
+  src/lib/sprache.ts      Auswertung der Spracheingabe (Datum, Ziel, Anlass, Strecken …)
+  src/lib/adressen.ts     Adressvorschläge (Google Places / OpenStreetMap-Photon)
+  src/lib/strecken.ts     Vorbelegung und Abgleich der Teilstrecken
   src/lib/pdf.ts          PDF-Auswertung mit Anlagen und eingebettetem XML
   src/lib/db.ts           IndexedDB, fortlaufende Nummer (atomar)
   src/views/              Übersicht, Reiseliste, Reise-Editor, Einstellungen

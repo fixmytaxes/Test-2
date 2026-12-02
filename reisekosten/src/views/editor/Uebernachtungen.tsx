@@ -54,7 +54,7 @@ export function Uebernachtungen({ r, ro, update }: { r: Reise; ro: boolean; upda
                 <Field label="Unterkunft (Hotel, Pension …)" pflicht>
                   {(id) => <TextInput id={id} value={u.bezeichnung} onChange={(v) => setze(u.id, { bezeichnung: v })} placeholder="z. B. Hotel am Congress" />}
                 </Field>
-                <OrtFelder ort={u.ort} onChange={(o) => setze(u.id, { ort: o })} pflicht />
+                <OrtFelder ort={u.ort} onChange={(o) => setze(u.id, { ort: o, bezeichnung: u.bezeichnung.trim() ? u.bezeichnung : o.bezeichnung ?? u.bezeichnung })} pflicht ohneBezeichnung />
                 <div className="grid-2">
                   <Field label="Anreise" pflicht>
                     {(id) => <DateInput id={id} value={u.anreise} onChange={(v) => setze(u.id, { anreise: v })} />}

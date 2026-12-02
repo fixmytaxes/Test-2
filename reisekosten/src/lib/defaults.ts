@@ -142,6 +142,7 @@ export function standardEinstellungen(): Einstellungen {
     kontenrahmen: 'SKR03',
     konten: standardKonten('SKR03', 'unternehmer'),
     zusatzTabellen: [],
+    adressen: { anbieter: 'osm', googleKey: '' },
     onboardingErledigt: false,
   };
 }
@@ -178,6 +179,7 @@ export function mitStandards(e: Partial<Einstellungen> | undefined): Einstellung
     server: { ...d.server, ...e.server },
     konten: { ...d.konten, ...e.konten },
     zusatzTabellen: e.zusatzTabellen ?? [],
+    adressen: { ...d.adressen, ...e.adressen },
   };
 }
 

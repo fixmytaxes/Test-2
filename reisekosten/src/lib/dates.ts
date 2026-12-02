@@ -91,3 +91,16 @@ export function fmtIsoLocal(iso: string | undefined): string {
   if (Number.isNaN(d.getTime())) return iso;
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+
+/**
+ * Sortierung von Teilstrecken nach Abfahrt: zuerst nach Datum, bei gleichem Datum nach Uhrzeit –
+ * fehlt eine Uhrzeit, bleibt die Eingabereihenfolge erhalten (stabile Sortierung). Ohne Datum ans Ende.
+ */
+export function nachAbfahrt(a: { abfahrt?: string }, b: { abfahrt?: string }): number {
+  const da = (a.abfahrt || '').slice(0, 10) || '9999';
+  const db = (b.abfahrt || '').slice(0, 10) || '9999';
+  if (da !== db) return da.localeCompare(db);
+  const ta = (a.abfahrt || '').slice(11, 16);
+  const tb = (b.abfahrt || '').slice(11, 16);
+  return ta && tb ? ta.localeCompare(tb) : 0;
+}

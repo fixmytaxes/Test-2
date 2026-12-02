@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { Anhang, Betragszeile, Bezahlt, Ort, UstKey } from '../types';
 import { useStore } from '../store';
 import { fmtGroesse, istBild, istPdf } from '../lib/images';
 import { android, blobZuBase64 } from '../lib/plattform';
+import { normalize } from '../lib/util';
+import { aktiverAnbieter, QUELLE_TEXT, sucheAdressen, vorschlagDetails, type SuchArt, type Vorschlag } from '../lib/adressen';
 import { fmtEUR, sumBrutto, UST_LABEL } from '../lib/money';
 import { CountrySelect, Field, Icon, MoneyInput, Segmented, Select, TextInput } from './ui';
 
@@ -165,30 +167,58 @@ export function BezahltWahl({ value, onChange }: { value: Bezahlt; onChange: (v:
   );
 }
 
-/** Ortsangabe: Ort und Land, optional mit Anschrift */
-export function OrtFelder({ ort, onChange, pflicht, mitAdresse, kurz, labelOrt = 'Ort', mitBezeichnung, liste }: { ort: Ort; onChange: (o: Ort) => void; pflicht?: boolean; mitAdresse?: boolean; kurz?: boolean; labelOrt?: string; mitBezeichnung?: string; liste?: string }) {
+/** Ortsangabe: Ort und Land, optional mit Anschrift. Straße und Ort schlagen beim Tippen Adressen vor. */
+export function OrtFelder({ ort, onChange, pflicht, mitAdresse, kurz, labelOrt = 'Ort', mitBezeichnung, ohneBezeichnung }: { ort: Ort; onChange: (o: Ort) => void; pflicht?: boolean; mitAdresse?: boolean; kurz?: boolean; labelOrt?: string; mitBezeichnung?: string; ohneBezeichnung?: boolean }) {
   const [adresse, setAdresse] = useState(!!(mitAdresse || ort.strasse || ort.plz));
+  useEffect(() => {
+    if (ort.strasse || ort.plz) setAdresse(true);
+  }, [ort.strasse, ort.plz]);
   const set = (p: Partial<Ort>) => onChange({ ...ort, ...p });
+  // Auswahl eines Vorschlags übernimmt alle Adressteile gemeinsam; eine eigene Bezeichnung bleibt erhalten
+  const uebernehmen = (o: Ort) => {
+    onChange({ ...ort, ...o, bezeichnung: ort.bezeichnung?.trim() ? ort.bezeichnung : o.bezeichnung || ort.bezeichnung });
+    if (o.strasse || o.plz) setAdresse(true);
+  };
   return (
     <div className="ort-felder">
-      {mitBezeichnung && (
-        <Field label={mitBezeichnung} className="span-2">
-          {(id) => <TextInput id={id} value={ort.bezeichnung} onChange={(v) => set({ bezeichnung: v })} placeholder="z. B. Firma, Hotel, Messegelände" />}
+      {(mitBezeichnung || (adresse && !kurz && !ohneBezeichnung)) && (
+        <Field label={mitBezeichnung ?? 'Bezeichnung (optional)'} className="span-2">
+          {(id) => <TextInput id={id} value={ort.bezeichnung} onChange={(v) => set({ bezeichnung: v })} placeholder="z. B. Firma, Flughafen, Bahnhof, Messegelände" />}
         </Field>
       )}
       {adresse && (
-        <Field label="Straße, Hausnr." className="span-2">
-          {(id) => <TextInput id={id} value={ort.strasse} onChange={(v) => set({ strasse: v })} autoComplete="street-address" />}
+        <Field label="Straße, Hausnr." className="span-2" hinweis={<VorschlagHinweis />}>
+          {(id) => <AdressEingabe id={id} art="adresse" land={ort.land} value={ort.strasse ?? ''} onChange={(v) => set({ strasse: v })} onAuswahl={uebernehmen} autoComplete="off" placeholder="Straße eingeben – Vorschläge erscheinen" />}
         </Field>
       )}
       <div className="ort-zeile">
         {adresse && (
           <Field label="PLZ" className="plz">
-            {(id) => <TextInput id={id} value={ort.plz} onChange={(v) => set({ plz: v })} inputMode="numeric" autoComplete="postal-code" />}
+            {(id) => <TextInput id={id} value={ort.plz} onChange={(v) => set({ plz: v })} inputMode="numeric" autoComplete="off" />}
           </Field>
         )}
         <Field label={labelOrt} pflicht={pflicht} className="ort">
-          {(id) => <TextInput id={id} value={ort.ort} onChange={(v) => set({ ort: v })} list={liste} autoComplete="address-level2" />}
+          {(id) => (
+            <AdressEingabe
+              id={id}
+              art="ort"
+              land={ort.land}
+              value={ort.ort}
+              onChange={(v) => {
+                // Wird ein ganz anderer Ort eingetippt, gehören Straße/PLZ/Bezeichnung nicht mehr dazu
+                const a = normalize(ort.ort);
+                const n = normalize(v);
+                const anders = !!a && (!n || a[0] !== n[0]);
+                set(anders && (ort.strasse || ort.plz) ? { ort: v, strasse: '', plz: '', bezeichnung: undefined } : { ort: v });
+              }}
+              onAuswahl={(o) => {
+                // anderer Ort gewählt: alte Straße/PLZ nicht stehen lassen
+                const andererOrt = o.ort !== ort.ort;
+                uebernehmen({ ...o, strasse: o.strasse || (andererOrt ? '' : ort.strasse), plz: o.plz || (andererOrt ? '' : ort.plz) });
+              }}
+              autoComplete="off"
+            />
+          )}
         </Field>
         <Field label="Land" pflicht={pflicht} className="land">
           {(id) => <CountrySelect id={id} value={ort.land || 'DE'} onChange={(v) => set({ land: v })} />}
@@ -198,6 +228,135 @@ export function OrtFelder({ ort, onChange, pflicht, mitAdresse, kurz, labelOrt =
         <button type="button" className="link-btn" onClick={() => setAdresse(true)}>
           <Icon name="plus" size={14} /> Anschrift ergänzen
         </button>
+      )}
+    </div>
+  );
+}
+
+function VorschlagHinweis() {
+  const { einstellungen } = useStore();
+  const a = aktiverAnbieter(einstellungen);
+  if (!a) return null;
+  return <>Vorschlag antippen, dann werden Straße, PLZ, Ort und Land gemeinsam übernommen.</>;
+}
+
+/** Texteingabe mit Adressvorschlägen (Google Maps oder OpenStreetMap) */
+export function AdressEingabe({ id, value, onChange, onAuswahl, art, land, placeholder, autoComplete }: { id?: string; value: string; onChange: (v: string) => void; onAuswahl: (o: Ort) => void; art: SuchArt; land?: string; placeholder?: string; autoComplete?: string }) {
+  const { einstellungen } = useStore();
+  const [liste, setListe] = useState<Vorschlag[]>([]);
+  const [quelle, setQuelle] = useState<'google' | 'osm'>('osm');
+  const [hinweis, setHinweis] = useState<string>();
+  const [offen, setOffen] = useState(false);
+  const [aktiv, setAktiv] = useState(-1);
+  const [laedt, setLaedt] = useState(false);
+  const timer = useRef<number>();
+  const anfrage = useRef(0);
+  const listId = useId();
+  const anbieter = aktiverAnbieter(einstellungen);
+
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const suchen = (text: string) => {
+    window.clearTimeout(timer.current);
+    if (!anbieter || text.trim().length < 3) {
+      setListe([]);
+      setOffen(false);
+      return;
+    }
+    timer.current = window.setTimeout(async () => {
+      const nr = ++anfrage.current;
+      setLaedt(true);
+      try {
+        const r = await sucheAdressen(text.trim(), art, einstellungen, land);
+        if (nr !== anfrage.current) return;
+        setListe(r.vorschlaege);
+        setQuelle(r.quelle);
+        setHinweis(r.hinweis);
+        setAktiv(-1);
+        setOffen(true);
+      } catch (err) {
+        if (nr !== anfrage.current) return;
+        setListe([]);
+        setHinweis((err as Error).message);
+        setOffen(true);
+      } finally {
+        if (nr === anfrage.current) setLaedt(false);
+      }
+    }, 300);
+  };
+
+  const waehle = async (v: Vorschlag) => {
+    anfrage.current++;
+    setOffen(false);
+    setListe([]);
+    try {
+      onAuswahl(await vorschlagDetails(v));
+    } catch (err) {
+      setHinweis((err as Error).message);
+    }
+  };
+
+  return (
+    <div className="autocomplete">
+      <input
+        id={id}
+        type="text"
+        role="combobox"
+        aria-expanded={offen && liste.length > 0}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        aria-activedescendant={aktiv >= 0 ? `${listId}-${aktiv}` : undefined}
+        autoComplete={autoComplete ?? 'off'}
+        placeholder={placeholder}
+        value={value ?? ''}
+        onChange={(e) => {
+          onChange(e.target.value);
+          suchen(e.target.value);
+        }}
+        onFocus={() => liste.length && setOffen(true)}
+        onBlur={() => window.setTimeout(() => setOffen(false), 180)}
+        onKeyDown={(e) => {
+          if (!offen || !liste.length) return;
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setAktiv((a) => (a + 1) % liste.length);
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setAktiv((a) => (a <= 0 ? liste.length - 1 : a - 1));
+          } else if (e.key === 'Enter' && aktiv >= 0) {
+            e.preventDefault();
+            void waehle(liste[aktiv]);
+          } else if (e.key === 'Escape') {
+            setOffen(false);
+          }
+        }}
+      />
+      {laedt && <span className="autocomplete-laedt" aria-hidden="true" />}
+      {offen && (liste.length > 0 || hinweis) && (
+        <ul className="vorschlaege" role="listbox" id={listId}>
+          {liste.map((v, i) => (
+            <li
+              key={v.id + i}
+              id={`${listId}-${i}`}
+              role="option"
+              aria-selected={i === aktiv}
+              className={i === aktiv ? 'aktiv' : undefined}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void waehle(v)}
+            >
+              <Icon name={v.stadt ? 'pin' : 'home'} size={16} />
+              <span>
+                <strong>{v.titel}</strong>
+                {v.zusatz && <small>{v.zusatz}</small>}
+              </span>
+            </li>
+          ))}
+          {!liste.length && <li className="vorschlag-leer">{hinweis ? 'Keine Vorschläge' : 'Keine Vorschläge gefunden'}</li>}
+          <li className="vorschlag-quelle" aria-hidden="true">
+            {QUELLE_TEXT[quelle]}
+            {hinweis ? ` · ${hinweis}` : ''}
+          </li>
+        </ul>
       )}
     </div>
   );

@@ -1177,6 +1177,9 @@ input[type='time'] {
   gap: 8px;
   align-items: flex-start;
 }
+.editor-kopf > .btn {
+  margin-top: 2px;
+}
 .editor-titel {
   flex: 1;
   min-width: 0;
@@ -2010,4 +2013,189 @@ input[type='time'] {
   .status-aktionen {
     display: none !important;
   }
+}
+
+/* ---------- Adressvorschläge ---------- */
+.autocomplete {
+  position: relative;
+}
+.autocomplete-laedt {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: drehen 0.8s linear infinite;
+}
+@keyframes drehen {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.vorschlaege {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 40;
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
+  max-height: 320px;
+  overflow: auto;
+}
+.vorschlaege li[role='option'] {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 9px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.vorschlaege li[role='option'] .icon {
+  color: var(--muted);
+  margin-top: 2px;
+}
+.vorschlaege li[role='option'] span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.vorschlaege li[role='option'] strong {
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+.vorschlaege li[role='option'] small {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.vorschlaege li[role='option']:hover,
+.vorschlaege li.aktiv {
+  background: var(--accent-soft);
+}
+.vorschlag-leer {
+  padding: 9px 10px;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.vorschlag-quelle {
+  padding: 6px 10px 4px;
+  font-size: 0.72rem;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+  margin-top: 4px;
+}
+
+/* ---------- Spracheingabe ---------- */
+.mikro {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.mikro-btn {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 0;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--accent-ink);
+  cursor: pointer;
+  flex: none;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.mikro-btn.an {
+  background: var(--danger);
+  color: #fff;
+  animation: puls 1.4s ease-in-out infinite;
+}
+@keyframes puls {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 12px color-mix(in srgb, var(--danger) 0%, transparent);
+  }
+}
+.mikro-text {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.erkannt-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.erkannt {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.erkannt.an {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.erkannt input {
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+  flex: none;
+}
+.erkannt span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.erkannt small {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.erkannt strong {
+  font-weight: 600;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.sprach-karte {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.sprach-karte .mikro-btn {
+  width: 52px;
+  height: 52px;
+}
+.sprach-karte div {
+  flex: 1;
+  min-width: 0;
+}
+.sprach-karte strong {
+  display: block;
+}
+.sprach-karte p {
+  margin: 2px 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
 }

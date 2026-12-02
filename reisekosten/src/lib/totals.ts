@@ -12,7 +12,7 @@ import type {
   UstKey,
 } from '../types';
 import { countryName } from '../data/countries';
-import { datePart, fmtDate } from './dates';
+import { datePart, fmtDate, nachAbfahrt } from './dates';
 import { KOSTEN_KATEGORIEN, VERKEHRSMITTEL, snapshotVon } from './defaults';
 import { fmtDecimal, fmtNum2, splitBrutto, sumBrutto, UST_ORDER, type UstAufteilung } from './money';
 import { berechneVma, type VmaErgebnis } from './perdiem';
@@ -100,8 +100,10 @@ export function ctxFuer(reise: Reise, e: Einstellungen): EinstellungsSnapshot {
   return reise.snapshot ?? snapshotVon(e);
 }
 
-const ortText = (o: { ort?: string; land?: string }) =>
-  o.ort ? (o.land && o.land !== 'DE' ? `${o.ort} (${countryName(o.land)})` : o.ort) : '?';
+const ortText = (o: { ort?: string; land?: string; bezeichnung?: string }) => {
+  const name = o.bezeichnung && o.ort && !o.bezeichnung.includes(o.ort) ? `${o.bezeichnung}, ${o.ort}` : o.bezeichnung || o.ort;
+  return name ? (o.land && o.land !== 'DE' ? `${name} (${countryName(o.land)})` : name) : '?';
+};
 
 export function kmBetrag(km: number | undefined, satzCent: number): Cent {
   return Math.round((km || 0) * satzCent);
@@ -128,7 +130,7 @@ export function berechne(reise: Reise, e: Einstellungen | EinstellungsSnapshot):
   let kmGesamt = 0;
   let kmCent = 0;
   let belegCent = 0;
-  const strecken = [...reise.strecken].sort((a, b) => (a.abfahrt || '').localeCompare(b.abfahrt || ''));
+  const strecken = [...reise.strecken].sort(nachAbfahrt);
   for (const s of strecken) {
     const vm = VERKEHRSMITTEL[s.verkehrsmittel];
     const route = `${ortText(s.von)} – ${ortText(s.nach)}`;

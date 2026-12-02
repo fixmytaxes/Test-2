@@ -249,6 +249,8 @@ export interface Einstellungen {
   kontenrahmen: 'SKR03' | 'SKR04';
   konten: Record<KontoKey, string>;
   zusatzTabellen: RateTable[];
+  /** Adressvorschläge beim Tippen: Google Maps (API-Schlüssel nötig), OpenStreetMap oder aus */
+  adressen: { anbieter: 'google' | 'osm' | 'aus'; googleKey: string };
   onboardingErledigt: boolean;
 }
 
