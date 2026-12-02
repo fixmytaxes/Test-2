@@ -4,6 +4,9 @@ const eur = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' 
 const num2 = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const fmtEUR = (c: Cent): string => eur.format((c || 0) / 100);
+const eurRund = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0, minimumFractionDigits: 0 });
+/** Gerundet auf ganze Euro, z. B. für Schätzungen */
+export const fmtEURrund = (c: Cent): string => eurRund.format(Math.round((c || 0) / 100));
 export const fmtNum2 = (c: Cent): string => num2.format((c || 0) / 100);
 /** Betrag für XML: Punkt als Dezimaltrenner, zwei Nachkommastellen */
 export const xmlAmount = (c: Cent): string => (Math.round(c) / 100).toFixed(2);

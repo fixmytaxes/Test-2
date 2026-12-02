@@ -48,6 +48,18 @@ Gebaut wird die App mit `python3 tools/build_android.py`, ohne Android Studio; d
   - Die Auswertung läuft lokal auf dem Gerät (regelbasiert, ohne KI-Dienst). Die Spracherkennung selbst übernimmt der Browser (Chrome, Edge, Safari) bzw. unter Android die Spracheingabe des Systems. Ohne Mikrofon-Unterstützung hilft die Diktierfunktion der Tastatur.
 - Pflichtangaben (gesetzliche Mindestanforderungen) sind mit `*` markiert. Vor dem Abschluss prüft die App die Vollständigkeit und weist auf fehlende Belege hin.
 
+**Geschätzte Steuerersparnis (Anreiz)**
+- In den Einstellungen wird die Rechtsform gewählt:
+  - Kapitalgesellschaft: ca. **30 %** (Körperschaftsteuer, Solidaritätszuschlag, Gewerbesteuer);
+  - Einzelunternehmen/Personengesellschaft: **42 %**.
+
+  Der Satz ist anpassbar.
+- Beim Erfassen zeigt die Leiste unten laufend „Steuern gespart ca. …“. Kommen Kosten hinzu, erscheint kurz der Zuwachs („+ 150 €“).
+- Die Zusammenfassung zeigt die Berechnung: Satz × abziehbare Kosten. Abziehbar sind die Nettobeträge, Pauschalen voll und Bewirtung zu 70 %, abzüglich Erstattungen. Dazu kommt die Vorsteuer, die vom Finanzamt zurückfließt.
+- Der Abschluss-Dialog und die Bestätigung nennen die Ersparnis der Abrechnung, die Übersicht die Summe je Monat, Quartal oder Jahr.
+- Für Kleinunternehmer ohne Vorsteuerabzug zählen die Bruttobeträge. Die Anzeige lässt sich abschalten.
+- Es ist eine bewusst grobe Schätzung zur Motivation. Sie erscheint nicht in PDF oder E-Rechnung.
+
 **Verpflegungsmehraufwand**
 - Automatisch je Kalendertag aus Abfahrts- und Ankunftszeiten und dem Reiseland
 - Land und Stadt mit eigener Pauschale (z. B. Paris, New York City) je Tag änderbar. Gestellte Mahlzeiten (Frühstück/Mittag/Abend) und „Kein VMA“ (z. B. Dreimonatsfrist) lassen sich je Tag markieren.

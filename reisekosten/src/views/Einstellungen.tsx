@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import type { Einstellungen as E, KmFahrzeug, KontoKey } from '../types';
+import type { Einstellungen as E, KmFahrzeug, KontoKey, Rechtsform } from '../types';
 import { useStore } from '../store';
 import { countryOptions } from '../data/countries';
 import { sicherungEinlesen, sicherungErstellen } from '../lib/backup';
@@ -7,6 +7,7 @@ import { KM_LABEL, KONTO_LABEL, standardKonten } from '../lib/defaults';
 import { herunterladen, serverStatus } from '../lib/export';
 import { AdressEingabe } from '../components/felder';
 import { testeAnbieter } from '../lib/adressen';
+import { RECHTSFORMEN } from '../lib/steuer';
 import { fmtEUR, fmtNum2 } from '../lib/money';
 import { alleTabellen, EINGEBAUTE_TABELLEN, INLAND_GESETZLICH, parseTabelle } from '../lib/rates';
 import { normalize } from '../lib/util';
@@ -105,6 +106,8 @@ export function Einstellungen() {
           </div>
         </fieldset>
       </Section>
+
+      <SteuerEinstellungen e={e} aendern={aendern} />
 
       <Section titel="Kilometersätze" icon="car" untertitel="Gesetzlich: 0,30 €/km Pkw, 0,20 €/km andere motorbetriebene Fahrzeuge" offen={false}>
         {(Object.keys(KM_LABEL) as KmFahrzeug[]).map((k) => (
@@ -339,6 +342,40 @@ function ServerEinstellungen({ e, aendern }: { e: E; aendern: (fn: (x: E) => E) 
       </button>
       {status && <p className="klein-hinweis">{status}</p>}
     </fieldset>
+  );
+}
+
+function SteuerEinstellungen({ e, aendern }: { e: E; aendern: (fn: (x: E) => E) => void }) {
+  const st = e.steuer;
+  const setze = (p: Partial<E['steuer']>) => aendern((x) => ({ ...x, steuer: { ...x.steuer, ...p } }));
+  return (
+    <Section
+      titel="Steuerersparnis"
+      icon="spar"
+      untertitel={st.rechtsform ? `${RECHTSFORMEN[st.rechtsform].kurz} · ${st.satz.toLocaleString('de-DE')} %` : 'Rechtsform wählen, um die Ersparnis zu sehen'}
+    >
+      <p className="klein-hinweis">Beim Erfassen zeigt die App, wie viel Steuern die Reisekosten voraussichtlich sparen. Grundlage: abziehbare Kosten (netto, Bewirtung zu 70 %) × Steuersatz der Rechtsform. Eine grobe Schätzung als Orientierung – keine Steuerberechnung.</p>
+      <Field label="Rechtsform">
+        {() => (
+          <div className="rechtsform-wahl" role="radiogroup" aria-label="Rechtsform">
+            {(Object.keys(RECHTSFORMEN) as Rechtsform[]).map((k) => (
+              <button key={k} type="button" role="radio" aria-checked={st.rechtsform === k} className={st.rechtsform === k ? 'aktiv' : ''} onClick={() => setze({ rechtsform: k, satz: RECHTSFORMEN[k].satz })}>
+                <strong>{RECHTSFORMEN[k].label}</strong>
+                <span>ca. {RECHTSFORMEN[k].satz} % Steuerlast</span>
+                <small>{RECHTSFORMEN[k].erklaerung}</small>
+              </button>
+            ))}
+          </div>
+        )}
+      </Field>
+      {st.rechtsform && (
+        <Field label="Steuersatz für die Schätzung" hinweis={st.satz !== RECHTSFORMEN[st.rechtsform].satz ? `Standard für die Rechtsform: ${RECHTSFORMEN[st.rechtsform].satz} %` : 'Bei Bedarf an Ihre tatsächliche Steuerlast anpassen.'}>
+          {(id) => <DecimalInput id={id} value={st.satz} digits={1} suffix="%" onChange={(v) => setze({ satz: Math.min(100, v ?? 0) })} />}
+        </Field>
+      )}
+      <Checkbox checked={st.vorsteuerabzug} onChange={(v) => setze({ vorsteuerabzug: v })} label="Zum Vorsteuerabzug berechtigt" hinweis="Abschalten bei Kleinunternehmern (§ 19 UStG): Dann zählen die Bruttobeträge als Kosten, Vorsteuer wird nicht erstattet." />
+      <Checkbox checked={st.anzeigen} onChange={(v) => setze({ anzeigen: v })} label="Steuerersparnis beim Erfassen anzeigen" />
+    </Section>
   );
 }
 

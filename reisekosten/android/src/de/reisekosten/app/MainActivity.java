@@ -339,7 +339,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String appVersion() {
-            return "1.1";
+            return "1.2";
         }
 
         /** Öffnet die Spracheingabe des Systems (Google). Benötigt keine eigene Mikrofon-Berechtigung. */

@@ -143,6 +143,7 @@ export function standardEinstellungen(): Einstellungen {
     konten: standardKonten('SKR03', 'unternehmer'),
     zusatzTabellen: [],
     adressen: { anbieter: 'osm', googleKey: '' },
+    steuer: { satz: 30, vorsteuerabzug: true, anzeigen: true },
     onboardingErledigt: false,
   };
 }
@@ -180,6 +181,7 @@ export function mitStandards(e: Partial<Einstellungen> | undefined): Einstellung
     konten: { ...d.konten, ...e.konten },
     zusatzTabellen: e.zusatzTabellen ?? [],
     adressen: { ...d.adressen, ...e.adressen },
+    steuer: { ...d.steuer, ...e.steuer },
   };
 }
 

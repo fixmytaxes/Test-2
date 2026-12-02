@@ -3,7 +3,8 @@ import type { Reise } from '../types';
 import { useStore } from '../store';
 import { fmtDate, today } from '../lib/dates';
 import { STATUS_LABEL } from '../lib/defaults';
-import { fmtEUR } from '../lib/money';
+import { fmtEUR, fmtEURrund } from '../lib/money';
+import { steuerersparnis } from '../lib/steuer';
 import { BEREICH_LABEL, BEREICH_ORDER, berechne, reiseZeitraum, stichtag, type Bereich } from '../lib/totals';
 import { Badge, Hinweis, Icon, Leer, Segmented } from '../components/ui';
 import { cx } from '../lib/util';
@@ -58,12 +59,14 @@ export function Dashboard() {
     const bereiche = Object.fromEntries(BEREICH_ORDER.map((b) => [b, 0])) as Record<Bereich, number>;
     let gesamt = 0;
     let vorsteuer = 0;
+    let ersparnis = 0;
     for (const { a } of liste) {
+      ersparnis += steuerersparnis(a, e.steuer)?.steuerCent ?? 0;
       for (const b of BEREICH_ORDER) bereiche[b] += a.summen.bereiche[b];
       gesamt += a.summen.gesamtBrutto;
       vorsteuer += a.summen.vorsteuerReise + a.summen.bewirtung.vorsteuerCent;
     }
-    return { anzahl: liste.length, entwuerfe: liste.filter((x) => x.r.status === 'entwurf').length, bereiche, gesamt, vorsteuer };
+    return { anzahl: liste.length, entwuerfe: liste.filter((x) => x.r.status === 'entwurf').length, bereiche, gesamt, vorsteuer, ersparnis };
   };
   const sA = summe(akt);
   const sV = summe(vor);
@@ -91,6 +94,12 @@ export function Dashboard() {
       {einrichtungFehlt && (
         <Hinweis art="warn" icon="settings">
           <strong>Erst einrichten:</strong> Unternehmen (Firmensitz) und Reisenden in den <a href="#/einstellungen">Einstellungen</a> hinterlegen – sie erscheinen auf jeder Abrechnung und in der E-Rechnung.
+        </Hinweis>
+      )}
+
+      {!einrichtungFehlt && !e.steuer.rechtsform && e.steuer.anzeigen && (
+        <Hinweis icon="spar">
+          <strong>Wie viel Steuern sparen Ihre Reisen?</strong> Wählen Sie in den <a href="#/einstellungen">Einstellungen</a> die Rechtsform – dann zeigt die App beim Erfassen die geschätzte Ersparnis.
         </Hinweis>
       )}
 
@@ -145,7 +154,11 @@ export function Dashboard() {
         <div className="kpis">
           <Kpi label="Kosten gesamt" wert={fmtEUR(sA.gesamt)} delta={delta(sA.gesamt, sV.gesamt)} vorher={fmtEUR(sV.gesamt)} />
           <Kpi label="Reisen" wert={String(sA.anzahl)} delta={sA.anzahl - sV.anzahl} vorher={String(sV.anzahl)} absolut />
-          <Kpi label="Ø je Reise" wert={fmtEUR(sA.anzahl ? Math.round(sA.gesamt / sA.anzahl) : 0)} vorher={fmtEUR(sV.anzahl ? Math.round(sV.gesamt / sV.anzahl) : 0)} delta={delta(sA.anzahl ? sA.gesamt / sA.anzahl : 0, sV.anzahl ? sV.gesamt / sV.anzahl : 0)} />
+          {e.steuer.rechtsform && e.steuer.anzeigen ? (
+            <Kpi label="Steuern gespart (geschätzt)" wert={fmtEURrund(sA.ersparnis)} vorher={fmtEURrund(sV.ersparnis)} delta={delta(sA.ersparnis, sV.ersparnis)} hoeherIstGut hervorheben />
+          ) : (
+            <Kpi label="Ø je Reise" wert={fmtEUR(sA.anzahl ? Math.round(sA.gesamt / sA.anzahl) : 0)} vorher={fmtEUR(sV.anzahl ? Math.round(sV.gesamt / sV.anzahl) : 0)} delta={delta(sA.anzahl ? sA.gesamt / sA.anzahl : 0, sV.anzahl ? sV.gesamt / sV.anzahl : 0)} />
+          )}
           <Kpi label="Vorsteuer" wert={fmtEUR(sA.vorsteuer)} vorher={fmtEUR(sV.vorsteuer)} />
         </div>
 
@@ -223,12 +236,14 @@ function fmtDelta(d: number | null): string {
   return `${d > 0 ? '+' : '−'}${Math.abs(d).toLocaleString('de-DE', { maximumFractionDigits: 0 })} %`;
 }
 
-function Kpi({ label, wert, delta: d, vorher, absolut, hoeherIstGut }: { label: string; wert: string; delta?: number | null; vorher: string; absolut?: boolean; hoeherIstGut?: boolean }) {
+function Kpi({ label, wert, delta: d, vorher, absolut, hoeherIstGut, hervorheben }: { label: string; wert: string; delta?: number | null; vorher: string; absolut?: boolean; hoeherIstGut?: boolean; hervorheben?: boolean }) {
   const richtung = d === undefined || d === null || Math.abs(d) < 0.05 ? 0 : d > 0 ? 1 : -1;
   const gut = hoeherIstGut === undefined ? null : richtung === 0 ? null : (richtung > 0) === hoeherIstGut;
   return (
-    <div className="kpi">
-      <span className="kpi-label">{label}</span>
+    <div className={cx('kpi', hervorheben && 'kpi-ersparnis')}>
+      <span className="kpi-label">
+        {hervorheben && <Icon name="spar" size={14} />} {label}
+      </span>
       <strong className="kpi-wert">{wert}</strong>
       <span className="kpi-delta">
         {d !== undefined && (

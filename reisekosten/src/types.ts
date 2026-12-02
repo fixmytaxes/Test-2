@@ -251,6 +251,8 @@ export interface Einstellungen {
   zusatzTabellen: RateTable[];
   /** Adressvorschläge beim Tippen: Google Maps (API-Schlüssel nötig), OpenStreetMap oder aus */
   adressen: { anbieter: 'google' | 'osm' | 'aus'; googleKey: string };
+  /** Geschätzte Steuerersparnis (Anzeige als Anreiz) */
+  steuer: SteuerEinstellung;
   onboardingErledigt: boolean;
 }
 
@@ -258,3 +260,15 @@ export type EinstellungsSnapshot = Pick<
   Einstellungen,
   'firma' | 'reisender' | 'wohnung' | 'kmSaetze' | 'inland' | 'kontenrahmen' | 'konten' | 'zusatzTabellen'
 >;
+
+export type Rechtsform = 'kapital' | 'personen';
+
+export interface SteuerEinstellung {
+  /** noch nicht gewählt → Hinweis statt Schätzung */
+  rechtsform?: Rechtsform;
+  /** Steuersatz in Prozent (Kapitalgesellschaft ca. 30 %, Einzelunternehmen/Personengesellschaft 42 %) */
+  satz: number;
+  /** Vorsteuer wird erstattet (nicht bei Kleinunternehmern) */
+  vorsteuerabzug: boolean;
+  anzeigen: boolean;
+}

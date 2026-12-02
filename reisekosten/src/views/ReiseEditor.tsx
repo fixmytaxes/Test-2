@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Reise, StartTyp } from '../types';
 import { useStore } from '../store';
 import { fmtDate, fmtDateTime, fmtIsoLocal } from '../lib/dates';
 import { STATUS_LABEL } from '../lib/defaults';
-import { fmtEUR, UST_LABEL } from '../lib/money';
+import { fmtEUR, fmtEURrund, UST_LABEL } from '../lib/money';
+import { steuerersparnis, type Ersparnis } from '../lib/steuer';
+import { ErsparnisKarte, ErsparnisPille } from '../components/Ersparnis';
 import { BEREICH_LABEL, berechne, type Abrechnung } from '../lib/totals';
 import { pruefeReise, type Pruefung } from '../lib/validation';
 import { Anhaenge, OrtFelder } from '../components/felder';
@@ -69,6 +71,7 @@ export function ReiseEditor({ id }: { id: string }) {
 
   const a = useMemo(() => (r ? berechne(r, e) : undefined), [r, e]);
   const pruefung = useMemo(() => (r ? pruefeReise(r, e) : undefined), [r, e]);
+  const ersparnis = useMemo(() => (a ? steuerersparnis(a, e.steuer) : null), [a, e.steuer]);
 
   if (!store.bereit) return null;
   if (!r || !a || !pruefung) {
@@ -181,7 +184,7 @@ export function ReiseEditor({ id }: { id: string }) {
         </fieldset>
 
         <aside className="editor-seite">
-          <Zusammenfassung a={a} pruefung={ro ? undefined : pruefung} />
+          <Zusammenfassung a={a} pruefung={ro ? undefined : pruefung} ersparnis={<ErsparnisKarte ersparnis={ersparnis} steuer={e.steuer} />} />
           <div className="seite-aktionen">
             <PdfButtons r={r} />
             {r.status === 'entwurf' && (
@@ -205,10 +208,14 @@ export function ReiseEditor({ id }: { id: string }) {
             <small>Gesamt</small>
             <strong>{fmtEUR(a.summen.gesamtBrutto)}</strong>
           </div>
-          <div>
-            <small>Auszahlung</small>
-            <strong>{fmtEUR(a.summen.auszahlungCent)}</strong>
-          </div>
+          {e.steuer.anzeigen ? (
+            <ErsparnisPille ersparnis={ersparnis} steuer={e.steuer} />
+          ) : (
+            <div>
+              <small>Auszahlung</small>
+              <strong>{fmtEUR(a.summen.auszahlungCent)}</strong>
+            </div>
+          )}
           <button
             type="button"
             className="btn btn-primaer"
@@ -234,13 +241,14 @@ export function ReiseEditor({ id }: { id: string }) {
         <AbschlussDialog
           r={r}
           a={a}
+          ersparnis={ersparnis}
           pruefung={pruefung}
           onClose={() => setDialog(null)}
           onDone={async () => {
             await speichern();
             try {
               const fertig = await store.abschliessen(r.id);
-              store.toast(`Abrechnung ${fertig.nummer} abgeschlossen`, 'ok');
+              store.toast(ersparnis && ersparnis.steuerCent > 0 ? `Abrechnung ${fertig.nummer} abgeschlossen – rund ${fmtEURrund(ersparnis.steuerCent)} Steuern gespart` : `Abrechnung ${fertig.nummer} abgeschlossen`, 'ok');
               setDialog('senden');
             } catch (err) {
               store.toast((err as Error).message, 'fehler');
@@ -368,7 +376,7 @@ function StatusBanner({ r, onSenden, onStorno, onStornoSenden }: { r: Reise; onS
   );
 }
 
-function Zusammenfassung({ a, pruefung }: { a: Abrechnung; pruefung?: Pruefung }) {
+function Zusammenfassung({ a, pruefung, ersparnis }: { a: Abrechnung; pruefung?: Pruefung; ersparnis?: ReactNode }) {
   const s = a.summen;
   const springe = (ziel?: string) => {
     if (!ziel) return;
@@ -386,6 +394,7 @@ function Zusammenfassung({ a, pruefung }: { a: Abrechnung; pruefung?: Pruefung }
           {fmtDateTime(a.beginn)} – {fmtDateTime(a.ende)}
         </p>
       )}
+      {ersparnis}
       <dl className="summen">
         {(['fahrt', 'uebernachtung', 'vma', 'sonstige'] as const).map((b) => (
           <div key={b}>
@@ -483,7 +492,7 @@ function Zusammenfassung({ a, pruefung }: { a: Abrechnung; pruefung?: Pruefung }
   );
 }
 
-function AbschlussDialog({ r, a, pruefung, onClose, onDone }: { r: Reise; a: Abrechnung; pruefung: Pruefung; onClose: () => void; onDone: () => void }) {
+function AbschlussDialog({ r, a, pruefung, ersparnis, onClose, onDone }: { r: Reise; a: Abrechnung; pruefung: Pruefung; ersparnis: Ersparnis | null; onClose: () => void; onDone: () => void }) {
   const [laeuft, setLaeuft] = useState(false);
   return (
     <Modal
@@ -525,6 +534,16 @@ function AbschlussDialog({ r, a, pruefung, onClose, onDone }: { r: Reise; a: Abr
           <dd>{fmtEUR(a.summen.auszahlungCent)}</dd>
         </div>
       </dl>
+      {ersparnis && ersparnis.steuerCent > 0 && (
+        <div className="ersparnis-karte aktiv">
+          <Icon name="spar" size={28} />
+          <span>
+            <small>Gut gemacht! Mit dieser Abrechnung sparen Sie voraussichtlich</small>
+            <strong className="ersparnis-betrag">{fmtEURrund(ersparnis.steuerCent)}</strong>
+            <small>Steuern{ersparnis.vorsteuerCent > 0 ? ` – plus ${fmtEUR(ersparnis.vorsteuerCent)} Vorsteuer` : ''}.</small>
+          </span>
+        </div>
+      )}
       {pruefung.warnungen.length > 0 && (
         <Hinweis art="warn">
           <strong>{pruefung.warnungen.length} Hinweis(e):</strong>
