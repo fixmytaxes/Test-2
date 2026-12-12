@@ -28,11 +28,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -73,6 +76,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -80,12 +85,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import de.gutscheinwallet.AppContainer
 import de.gutscheinwallet.data.CodeFormat
 import de.gutscheinwallet.data.VoucherDirection
 import de.gutscheinwallet.data.VoucherType
+import de.gutscheinwallet.places.AddressSuggestion
 import de.gutscheinwallet.ui.appViewModel
+import de.gutscheinwallet.ui.crop.CropScreen
 import de.gutscheinwallet.util.formatDe
 import java.io.File
 import java.time.Instant
@@ -164,7 +173,7 @@ fun VoucherEditScreen(
             FormCard("Foto & Code") {
                 if (vm.busy) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text("Foto wird gespeichert und nach QR-/Strichcodes durchsucht …", style = MaterialTheme.typography.bodySmall)
+                    Text("Foto wird gespeichert …", style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(8.dp))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -178,6 +187,7 @@ fun VoucherEditScreen(
                                 pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             },
                             onRemove = { vm.removePhoto(side) },
+                            onCrop = { vm.recrop(context, side) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -210,7 +220,8 @@ fun VoucherEditScreen(
                 }
                 Text(
                     "Tipp: Ein Foto mit gut lesbarem QR-Code genügt – der Code wird automatisch übernommen und " +
-                        "später groß zum Vorzeigen angezeigt. Das Originalfoto bleibt jederzeit abrufbar.",
+                        "später groß zum Vorzeigen angezeigt. Nach der Aufnahme kannst du das Foto zuschneiden; " +
+                        "das Originalfoto bleibt jederzeit abrufbar.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -230,9 +241,15 @@ fun VoucherEditScreen(
                     }
                 }
                 Text(d.type.hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Field("Bezeichnung *", d.title, { v -> vm.update { it.copy(title = v) } },
-                    placeholder = "z. B. Buchgutschein, Wellness-Tag", isError = vm.showErrors && vm.titleMissing)
-                Field("Händler / Anbieter", d.issuer, { v -> vm.update { it.copy(issuer = v) } }, placeholder = "z. B. Thalia, Therme Erding")
+                MerchantField(vm)
+                Field(
+                    if (d.needsIssuer) "Bezeichnung (optional)" else "Bezeichnung *",
+                    d.title,
+                    { v -> vm.update { it.copy(title = v) } },
+                    placeholder = if (d.needsIssuer) "z. B. Buchgutschein – sonst wird der Händler angezeigt"
+                    else "z. B. Einmal Rasenmähen, Kochabend",
+                    isError = vm.showErrors && vm.titleMissing,
+                )
                 Field("Kategorie", d.category, { v -> vm.update { it.copy(category = v) } })
                 val categories by vm.categories.collectAsState()
                 ChipRow((categories + VoucherEditViewModel.CATEGORY_SUGGESTIONS).distinct(), selected = d.category) { c ->
@@ -325,15 +342,52 @@ fun VoucherEditScreen(
                     Text("Auch online einlösbar", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                     Switch(checked = d.onlineRedeemable, onCheckedChange = { on -> vm.update { it.copy(onlineRedeemable = on) } })
                 }
-                Field("Website", d.website, { v -> vm.update { it.copy(website = v) } },
-                    keyboardType = KeyboardType.Uri, capitalization = KeyboardCapitalization.None)
+            }
+
+            // ---------- Händler-Infos (werden automatisch recherchiert) ----------
+            if (d.type != VoucherType.PERSONAL || d.issuer.isNotBlank()) {
+                FormCard("Infos zum Händler") {
+                    InfoStatusLine(vm)
+                    Field("Website", d.website, { v -> vm.update { it.copy(website = v) } },
+                        keyboardType = KeyboardType.Uri, capitalization = KeyboardCapitalization.None)
+                    Field("Telefon", d.phone, { v -> vm.update { it.copy(phone = v) } }, keyboardType = KeyboardType.Phone)
+                    OutlinedTextField(
+                        value = d.openingHours,
+                        onValueChange = { v -> vm.update { it.copy(openingHours = v) } },
+                        label = { Text("Öffnungszeiten") },
+                        maxLines = 5,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = d.companyInfo,
+                        onValueChange = { v -> vm.update { it.copy(companyInfo = v) } },
+                        label = { Text("Über das Unternehmen") },
+                        minLines = 2,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    )
+                    if (d.infoSource.isNotBlank()) {
+                        Text("Quelle: ${d.infoSource}", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    OutlinedButton(
+                        onClick = vm::lookUpCompanyInfo,
+                        enabled = d.issuer.isNotBlank() && vm.infoStatus != InfoStatus.SEARCHING,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Outlined.Search, contentDescription = null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Website & Infos online suchen")
+                    }
+                }
             }
 
             FormCard("Notizen") {
                 OutlinedTextField(
                     value = d.notes,
                     onValueChange = { v -> vm.update { it.copy(notes = v) } },
-                    placeholder = { Text("Bedingungen, Öffnungszeiten, Telefonnummer, Ideen …") },
+                    placeholder = { Text("Bedingungen, Ansprechpartner, Ideen …") },
                     minLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -364,6 +418,23 @@ fun VoucherEditScreen(
             },
             confirmButton = { TextButton(onClick = { vm.codeChoices = emptyList() }) { Text("Keinen") } },
         )
+    }
+
+    vm.cropRequest?.let { request ->
+        val image = remember(request.preview) { request.preview?.asImageBitmap() }
+        Dialog(
+            onDismissRequest = { vm.finishCrop(null) },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            CropScreen(
+                image = image,
+                busy = vm.busy,
+                onRotate = vm::rotateCrop,
+                onApply = { rect -> vm.finishCrop(rect) },
+                onSkip = { vm.finishCrop(null) },
+                onDiscard = vm::discardCrop,
+            )
+        }
     }
 
     if (manualCodeDialog) {
@@ -434,6 +505,7 @@ private fun PhotoSlot(
     onCamera: () -> Unit,
     onGallery: () -> Unit,
     onRemove: () -> Unit,
+    onCrop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -448,11 +520,18 @@ private fun PhotoSlot(
         ) {
             if (file != null) {
                 AsyncImage(model = file, contentDescription = label, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
-                IconButton(
-                    onClick = onRemove,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(32.dp)
-                        .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.5f)),
-                ) { Icon(Icons.Outlined.Close, contentDescription = "Foto entfernen", tint = Color.White) }
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .clickable(onClick = onRemove),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Foto entfernen", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
             } else {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.PhotoCamera, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -463,6 +542,9 @@ private fun PhotoSlot(
         Row {
             IconButton(onClick = onCamera) { Icon(Icons.Outlined.PhotoCamera, contentDescription = "$label fotografieren") }
             IconButton(onClick = onGallery) { Icon(Icons.Outlined.Image, contentDescription = "$label aus Galerie") }
+            if (file != null) {
+                IconButton(onClick = onCrop) { Icon(Icons.Outlined.Crop, contentDescription = "$label zuschneiden") }
+            }
         }
     }
 }
@@ -510,14 +592,55 @@ private fun DateField(label: String, date: LocalDate?, onChange: (LocalDate?) ->
 }
 
 @Composable
+private fun MerchantField(vm: VoucherEditViewModel) {
+    val d = vm.draft
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        OutlinedTextField(
+            value = d.issuer,
+            onValueChange = vm::onMerchantQuery,
+            label = { Text(if (d.needsIssuer) "Händler / Geschäft *" else "Händler / Anbieter (optional)") },
+            placeholder = { Text("z. B. Thalia Köln, Therme Erding") },
+            leadingIcon = { Icon(Icons.Outlined.Storefront, contentDescription = null) },
+            trailingIcon = {
+                when {
+                    vm.searchingMerchant -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    d.issuer.isNotEmpty() -> IconButton(onClick = { vm.onMerchantQuery("") }) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Händler löschen")
+                    }
+                }
+            },
+            isError = vm.showErrors && vm.issuerMissing,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        SuggestionList(vm.merchantSuggestions, onSelect = vm::selectMerchant)
+        val (text, ok) = when {
+            vm.showErrors && vm.issuerMissing -> "Pflichtfeld: Name des Händlers eintippen und Vorschlag wählen." to false
+            d.hasLocation && d.issuer.isNotBlank() -> "✓ ${listOf(d.issuer, d.address).filter { it.isNotBlank() }.joinToString(" · ")}" to true
+            d.issuer.isNotBlank() && vm.merchantSuggestions.isEmpty() && !vm.searchingMerchant && d.issuer.trim().length >= 3 ->
+                "Kein passender Vorschlag? Dann Adresse unten eintragen – Website & Infos werden trotzdem gesucht." to false
+            else -> "Name und Ort tippen, Vorschlag wählen: Händler, Adresse und Kartenposition werden übernommen " +
+                "(${vm.searchProvider})." to false
+        }
+        Text(text, style = MaterialTheme.typography.bodySmall,
+            color = when {
+                ok -> MaterialTheme.colorScheme.primary
+                vm.showErrors && vm.issuerMissing -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            })
+    }
+}
+
+@Composable
 private fun AddressField(vm: VoucherEditViewModel) {
     val d = vm.draft
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         OutlinedTextField(
             value = vm.addressQuery,
             onValueChange = vm::onAddressQuery,
-            label = { Text("Adresse oder Geschäft suchen") },
-            placeholder = { Text("z. B. Thalia Schildergasse Köln") },
+            label = { Text("Adresse") },
+            placeholder = { Text("Straße, Ort – wird meist schon vom Händler übernommen") },
             leadingIcon = { Icon(Icons.Outlined.Place, contentDescription = null) },
             trailingIcon = {
                 when {
@@ -530,33 +653,63 @@ private fun AddressField(vm: VoucherEditViewModel) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        if (vm.suggestions.isNotEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column {
-                    vm.suggestions.forEach { s ->
-                        ListItem(
-                            headlineContent = { Text(s.primary, maxLines = 1) },
-                            supportingContent = { Text(s.secondary, maxLines = 1) },
-                            leadingContent = { Icon(Icons.Outlined.Place, contentDescription = null) },
-                            modifier = Modifier.clickable { vm.selectSuggestion(s) },
-                        )
-                    }
-                }
-            }
-        }
+        SuggestionList(vm.addressSuggestions, onSelect = vm::selectAddress)
         val status = when {
-            d.hasLocation -> "✓ Auf der Karte: ${listOf(d.placeName, d.address).filter { it.isNotBlank() }.joinToString(", ")}"
+            d.hasLocation -> "✓ Wird auf der Karte angezeigt."
             d.address.isNotBlank() -> "Vorschlag auswählen, damit der Gutschein auf der Karte erscheint."
-            vm.usesGooglePlaces -> "Vorschläge von Google Maps (auch Geschäftsnamen)."
-            else -> "Vorschläge über den Android-Geocoder. Mit Google-API-Schlüssel werden auch Geschäfte gefunden."
+            else -> "Ohne Adresse erscheint der Gutschein nicht auf der Karte (z. B. reine Online-Gutscheine)."
         }
         Text(status, style = MaterialTheme.typography.bodySmall,
             color = if (d.hasLocation) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SuggestionList(suggestions: List<AddressSuggestion>, onSelect: (AddressSuggestion) -> Unit) {
+    if (suggestions.isEmpty()) return
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
+            suggestions.forEach { s ->
+                val icon: ImageVector = if (s.isBusiness) Icons.Outlined.Storefront else Icons.Outlined.Place
+                ListItem(
+                    headlineContent = { Text(s.primary, maxLines = 1) },
+                    supportingContent = { if (s.secondary.isNotBlank()) Text(s.secondary, maxLines = 1) },
+                    leadingContent = { Icon(icon, contentDescription = null) },
+                    modifier = Modifier.clickable { onSelect(s) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoStatusLine(vm: VoucherEditViewModel) {
+    val d = vm.draft
+    val text = when (vm.infoStatus) {
+        InfoStatus.SEARCHING -> "Suche Website & Infos zu „${d.issuer.trim()}“ …"
+        InfoStatus.FOUND -> "✓ Online-Infos ergänzt" + (d.infoSource.takeIf { it.isNotBlank() }?.let { " (Quelle: $it)" } ?: "") +
+            ". Bitte kurz prüfen – deine Eingaben haben Vorrang."
+        InfoStatus.NOTHING -> "Online nichts Passendes gefunden – Website ggf. selbst eintragen."
+        InfoStatus.OFFLINE -> "Gerade keine Verbindung – die Suche wird nach dem Speichern automatisch nachgeholt."
+        InfoStatus.IDLE -> when {
+            d.issuer.isBlank() -> "Wird automatisch anhand von Händler und Ort recherchiert (OpenStreetMap, Wikidata, Wikipedia)."
+            d.website.isBlank() && d.companyInfo.isBlank() ->
+                "Leere Felder werden beim Speichern automatisch online ergänzt (Händler + Ort)."
+            else -> "Leere Felder werden automatisch online ergänzt; Eingaben bleiben unverändert."
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (vm.infoStatus == InfoStatus.SEARCHING) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(text, style = MaterialTheme.typography.bodySmall,
+            color = if (vm.infoStatus == InfoStatus.FOUND) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

@@ -11,7 +11,14 @@ import android.graphics.Typeface
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -70,6 +77,11 @@ class ScreenshotTest {
                 issueDate = LocalDate.of(2025, 12, 20), placeName = "Thalia Köln Schildergasse",
                 address = "Schildergasse 31-37, 50667 Köln", latitude = 50.9365, longitude = 6.9534,
                 notes = "Auch für Tolino-eBooks einlösbar.", photoFront = photo,
+                website = "https://www.thalia.de", phone = "0221 2725670", openingHours = "Mo–Sa 09:30–20:00\nSo geschlossen",
+                companyInfo = "Die Thalia Bücher GmbH ist ein Buchhandelsunternehmen mit Sitz in Hagen und Münster und " +
+                    "betreibt Buchhandlungen in Deutschland, Österreich und der Schweiz.",
+                infoSource = "OpenStreetMap, Wikipedia", infoSourceUrl = "https://de.wikipedia.org/wiki/Thalia_B%C3%BCcher",
+                osmRef = "N123456", infoLookedUp = true,
             ),
         )
         ids["therme"] = container.repository.save(
@@ -77,6 +89,7 @@ class ScreenshotTest {
                 type = VoucherType.SERVICE, title = "Wellness-Tag", issuer = "Therme Erding", category = "Wellness",
                 person = "Kollegen", occasion = "Geburtstag", valueCents = 8900, issueDate = today.minusMonths(11),
                 expiryDate = today.plusDays(19), address = "Thermenallee 1-5, 85435 Erding", latitude = 48.2905, longitude = 11.8865,
+                infoLookedUp = true,
                 barcodeValue = "4006381333931", barcodeFormat = CodeFormat.EAN_13,
             ),
         )
@@ -84,6 +97,7 @@ class ScreenshotTest {
             Voucher(
                 title = "Amazon-Gutschein", issuer = "Amazon", category = "Shopping", valueCents = 5000, remainingCents = 1240,
                 code = "AQ7K-PL9M-X2RT", issueDate = LocalDate.of(2024, 3, 10), onlineRedeemable = true, website = "amazon.de",
+                infoLookedUp = true,
             ),
         )
         container.repository.save(
@@ -108,7 +122,7 @@ class ScreenshotTest {
                 direction = VoucherDirection.GIFTED, type = VoucherType.SERVICE, title = "Konzertgutschein", issuer = "Elbphilharmonie",
                 person = "Papa", occasion = "Geburtstag", valueCents = 12000, issueDate = today.minusMonths(2),
                 expiryDate = today.plusDays(64), address = "Platz der Deutschen Einheit 4, 20457 Hamburg",
-                latitude = 53.5413, longitude = 9.9841,
+                latitude = 53.5413, longitude = 9.9841, infoLookedUp = true,
             ),
         )
         ids
@@ -172,7 +186,8 @@ class ScreenshotTest {
 
         compose.onNodeWithText("Karte").performClick()
         waitForText("Gutschein-Karte")
-        shot("04_karte_ohne_schluessel")
+        waitForText("von 6 aktiven")
+        shot("04_karte")
 
         compose.onNodeWithText("Einstellungen").performClick()
         waitForText("Fristerinnerungen")
@@ -209,6 +224,13 @@ class ScreenshotTest {
         }
         waitForText("Foto & Code")
         shot("09_neuer_gutschein")
+        // Speichern ohne Händler -> Pflichtfeld-Hinweis
+        val saveButtons = compose.onAllNodesWithText("Speichern")
+        // Der untere Button liegt außerhalb des sichtbaren Bereichs (leere Bounds) – den in der Kopfzeile nehmen
+        val topBarSave = saveButtons.fetchSemanticsNodes().indexOfFirst { it.boundsInRoot.width > 0f && it.boundsInRoot.top < 400f }
+        saveButtons[topBarSave].performClick()
+        waitForText("Pflichtfeld")
+        shot("09b_pflichtfeld_haendler")
     }
 
     @Test
@@ -220,6 +242,62 @@ class ScreenshotTest {
         }
         waitForText("QR-Code hinterlegt")
         shot("10_bearbeiten")
+        compose.onNodeWithText("Website & Infos online suchen").performScrollTo()
+        shot("10b_bearbeiten_haendlerinfos")
+    }
+
+    @Test
+    fun detailCompanyInfo() {
+        val c = container()
+        val ids = seed(c)
+        compose.setContent {
+            GutscheinTheme { VoucherDetailScreen(c, ids.getValue("thalia"), {}, {}, {}) }
+        }
+        waitForText("Buchgutschein")
+        compose.onNodeWithText("Über Thalia").performScrollTo()
+        compose.onNodeWithText("Quelle:", substring = true).performScrollTo()
+        shot("12_detail_unternehmen")
+    }
+
+    @Test
+    fun cropScreen() {
+        val c = container()
+        val name = fakeVoucherPhoto(c)
+        val photo = android.graphics.BitmapFactory.decodeFile(c.photos.file(name).path)
+        // Foto mit Rand – wie ein schräg fotografierter Gutschein auf dem Tisch
+        val framed = Bitmap.createBitmap(1500, 1100, Bitmap.Config.ARGB_8888).also {
+            val canvas = Canvas(it)
+            canvas.drawColor(Color.rgb(120, 96, 72))
+            canvas.drawBitmap(photo, 150f, 170f, null)
+        }
+        var applied: de.gutscheinwallet.ui.crop.CropRect? = null
+        compose.setContent {
+            GutscheinTheme {
+                de.gutscheinwallet.ui.crop.CropScreen(
+                    image = framed.asImageBitmap(), busy = false, onRotate = {}, onApply = { applied = it }, onSkip = {}, onDiscard = {},
+                )
+            }
+        }
+        waitForText("Zuschneiden")
+        val bounds = compose.onNodeWithContentDescription("Foto").fetchSemanticsNode().boundsInRoot
+        // linke obere Ecke nach innen ziehen
+        compose.onRoot().performTouchInput {
+            down(Offset(bounds.left + 4f, bounds.top + 4f))
+            moveTo(Offset(bounds.left + 40f, bounds.top + 40f))
+            moveTo(Offset(bounds.left + bounds.width * 0.1f, bounds.top + bounds.height * 0.15f))
+            up()
+        }
+        compose.onRoot().performTouchInput {
+            down(Offset(bounds.right - 4f, bounds.bottom - 4f))
+            moveTo(Offset(bounds.right - 40f, bounds.bottom - 40f))
+            moveTo(Offset(bounds.right - bounds.width * 0.1f, bounds.bottom - bounds.height * 0.15f))
+            up()
+        }
+        shot("13_zuschneiden")
+        compose.onNodeWithText("Übernehmen").performClick()
+        compose.waitForIdle()
+        val rect = checkNotNull(applied) { "Übernehmen hat keinen Zuschnitt geliefert" }
+        org.junit.Assert.assertTrue("Zuschnitt erwartet, war $rect", rect.left > 0.05f && rect.top > 0.08f && rect.right < 0.95f && rect.bottom < 0.92f)
     }
 
     @Test

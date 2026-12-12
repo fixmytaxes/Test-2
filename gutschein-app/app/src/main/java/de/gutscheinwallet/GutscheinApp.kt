@@ -7,6 +7,8 @@ import de.gutscheinwallet.data.BackupManager
 import de.gutscheinwallet.data.PhotoStorage
 import de.gutscheinwallet.data.SettingsRepository
 import de.gutscheinwallet.data.VoucherRepository
+import de.gutscheinwallet.info.CompanyInfoLookup
+import de.gutscheinwallet.info.CompanyInfoWorker
 import de.gutscheinwallet.places.AddressSearch
 import de.gutscheinwallet.reminders.Notifications
 import de.gutscheinwallet.reminders.ReminderWorker
@@ -18,12 +20,17 @@ import java.time.YearMonth
 
 /** Einfache manuelle Abhängigkeitsverwaltung. */
 class AppContainer(context: Context) {
+    private val appContext: Context = context.applicationContext
     val photos = PhotoStorage(context)
     private val database = AppDatabase.create(context)
     val repository = VoucherRepository(database.voucherDao(), photos)
     val settings = SettingsRepository(context)
     val backup = BackupManager(context, repository, photos)
     val addressSearch by lazy { AddressSearch(context) }
+    val companyInfo = CompanyInfoLookup()
+
+    /** Website/Infos im Hintergrund recherchieren, sobald Internet da ist. */
+    fun scheduleInfoLookup(voucherId: Long) = CompanyInfoWorker.enqueue(appContext, voucherId)
 }
 
 class GutscheinApp : Application() {

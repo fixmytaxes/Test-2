@@ -221,9 +221,17 @@ fun SettingsScreen(container: AppContainer) {
                 )
                 HorizontalDivider()
                 Text(
-                    if (BuildConfig.MAPS_API_KEY.isBlank()) "Google Maps: kein API-Schlüssel hinterlegt (Karte als Liste, Adressen über Android-Geocoder)."
-                    else "Google Maps: API-Schlüssel hinterlegt.",
+                    "Karte & Händlersuche: OpenStreetMap (© OpenStreetMap-Mitwirkende), ohne Konto und ohne Schlüssel. " +
+                        (if (BuildConfig.MAPS_API_KEY.isBlank()) "Vorschläge über Photon/OpenStreetMap."
+                        else "Vorschläge über Google Places (API-Schlüssel hinterlegt)."),
                     style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    "Online-Recherche: Zu Händlername und Ort werden Website, Telefon, Öffnungszeiten und eine " +
+                        "Kurzbeschreibung bei OpenStreetMap, Wikidata und Wikipedia abgefragt. Dabei werden nur " +
+                        "Händlername und Ort übertragen – keine Gutscheindaten.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)

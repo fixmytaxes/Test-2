@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
@@ -36,11 +37,15 @@ import androidx.compose.material.icons.outlined.Directions
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.Savings
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -75,6 +80,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -103,6 +109,8 @@ import de.gutscheinwallet.util.formatDe
 import de.gutscheinwallet.util.formatEuro
 import de.gutscheinwallet.util.parseEuroToCents
 import de.gutscheinwallet.util.relativeDays
+import de.gutscheinwallet.info.CompanyInfoLookup
+import de.gutscheinwallet.info.displayHost
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -110,9 +118,37 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.time.LocalDate
 
-class VoucherDetailViewModel(private val repository: VoucherRepository, id: Long) : ViewModel() {
+class VoucherDetailViewModel(
+    private val repository: VoucherRepository,
+    id: Long,
+    private val lookup: CompanyInfoLookup = CompanyInfoLookup(),
+) : ViewModel() {
     val voucher: StateFlow<Voucher?> =
         repository.observe(id).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    var researching by mutableStateOf(false)
+        private set
+    var researchResult by mutableStateOf<String?>(null)
+        private set
+
+    /** Fehlende Website/Unternehmensinfos anhand von Händler + Ort online ergänzen. */
+    fun research(v: Voucher) {
+        if (researching) return
+        viewModelScope.launch {
+            researching = true
+            researchResult = null
+            val info = lookup.lookup(v.issuer, CompanyInfoLookup.cityFromAddress(v.address), v.osmRef)
+            researching = false
+            researchResult = when {
+                info == null -> "Keine Verbindung – bitte später erneut versuchen."
+                info.isEmpty -> "Online nichts Passendes zu „${v.issuer}“ gefunden."
+                else -> {
+                    repository.applyCompanyInfo(v.id, info)
+                    "Infos ergänzt" + (info.source.takeIf { it.isNotBlank() }?.let { " (Quelle: $it)" } ?: "") + "."
+                }
+            }
+        }
+    }
 
     fun markRedeemed(v: Voucher) = viewModelScope.launch { repository.markRedeemed(v) }
     fun reactivate(v: Voucher) = viewModelScope.launch { repository.reactivate(v) }
@@ -129,7 +165,7 @@ fun VoucherDetailScreen(
     onEdit: () -> Unit,
     onShowPhoto: (String) -> Unit,
 ) {
-    val vm = appViewModel(key = "detail-$id") { VoucherDetailViewModel(container.repository, id) }
+    val vm = appViewModel(key = "detail-$id") { VoucherDetailViewModel(container.repository, id, container.companyInfo) }
     val voucher by vm.voucher.collectAsStateWithLifecycle()
     val today = remember { LocalDate.now() }
     val scope = rememberCoroutineScope()
@@ -185,6 +221,8 @@ fun VoucherDetailScreen(
             if (v.address.isNotBlank() || v.website.isNotBlank() || v.onlineRedeemable) {
                 LocationSection(v, context)
             }
+
+            CompanySection(v, context, vm.researching, vm.researchResult, onResearch = { vm.research(v) })
 
             if (v.isActive) {
                 Button(onClick = { vm.markRedeemed(v) }, modifier = Modifier.fillMaxWidth()) {
@@ -519,6 +557,85 @@ private fun LocationSection(v: Voucher, context: Context) {
                     Text("Website")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CompanySection(
+    v: Voucher,
+    context: Context,
+    researching: Boolean,
+    result: String?,
+    onResearch: () -> Unit,
+) {
+    val hasInfo = v.companyInfo.isNotBlank() || v.openingHours.isNotBlank() || v.phone.isNotBlank()
+    val canResearch = v.issuer.isNotBlank() && v.type != VoucherType.PERSONAL &&
+        (v.website.isBlank() || v.companyInfo.isBlank())
+    if (!hasInfo && !canResearch) return
+    SectionCard(title = if (v.issuer.isNotBlank()) "Über ${v.issuer}" else "Über das Unternehmen") {
+        if (v.companyInfo.isNotBlank()) {
+            Text(v.companyInfo, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(6.dp))
+        }
+        if (v.openingHours.isNotBlank()) InfoRow(Icons.Outlined.Schedule, "Öffnungszeiten", v.openingHours)
+        if (v.phone.isNotBlank()) {
+            InfoRow(Icons.Outlined.Call, "Telefon", v.phone) {
+                context.startSafely(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + v.phone.filter { it.isDigit() || it == '+' })))
+            }
+        }
+        if (v.website.isNotBlank()) {
+            InfoRow(Icons.Outlined.Language, "Website", displayHost(v.website)) {
+                val url = if (v.website.startsWith("http")) v.website else "https://${v.website}"
+                context.startSafely(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            }
+        }
+        if (v.infoSource.isNotBlank()) {
+            Text(
+                "Quelle: ${v.infoSource}" + if (v.infoSourceUrl.isNotBlank()) " ↗" else "",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .then(
+                        if (v.infoSourceUrl.isNotBlank()) Modifier.clickable {
+                            context.startSafely(Intent(Intent.ACTION_VIEW, Uri.parse(v.infoSourceUrl)))
+                        } else Modifier,
+                    ),
+            )
+        }
+        if (canResearch) {
+            OutlinedButton(onClick = onResearch, enabled = !researching, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                if (researching) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Outlined.Search, contentDescription = null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (hasInfo) "Fehlende Infos online suchen" else "Website & Infos online suchen")
+            }
+        }
+        result?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun InfoRow(icon: ImageVector, label: String, value: String, onClick: (() -> Unit)? = null) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (onClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
         }
     }
 }

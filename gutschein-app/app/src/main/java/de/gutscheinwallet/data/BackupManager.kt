@@ -107,6 +107,13 @@ private fun Voucher.toJson(): JSONObject = JSONObject()
     .putOpt("latitude", latitude)
     .putOpt("longitude", longitude)
     .put("website", website)
+    .put("phone", phone)
+    .put("openingHours", openingHours)
+    .put("companyInfo", companyInfo)
+    .put("infoSource", infoSource)
+    .put("infoSourceUrl", infoSourceUrl)
+    .put("osmRef", osmRef)
+    .put("infoLookedUp", infoLookedUp)
     .put("onlineRedeemable", onlineRedeemable)
     .put("notes", notes)
     .putOpt("photoFront", photoFront)
@@ -146,6 +153,13 @@ private fun JSONObject.toVoucher(): Voucher = Voucher(
     latitude = doubleOrNull("latitude"),
     longitude = doubleOrNull("longitude"),
     website = str("website"),
+    phone = str("phone"),
+    openingHours = str("openingHours"),
+    companyInfo = str("companyInfo"),
+    infoSource = str("infoSource"),
+    infoSourceUrl = str("infoSourceUrl"),
+    osmRef = str("osmRef"),
+    infoLookedUp = optBoolean("infoLookedUp", false),
     onlineRedeemable = optBoolean("onlineRedeemable", false),
     notes = str("notes"),
     photoFront = strOrNull("photoFront"),

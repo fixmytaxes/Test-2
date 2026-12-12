@@ -8,8 +8,8 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// Der Google-Maps-/Places-Schlüssel kommt aus local.properties (MAPS_API_KEY=...) oder aus der
-// Umgebungsvariable MAPS_API_KEY. Er wird nie ins Repository eingecheckt.
+// Optionaler Google-Places-Schlüssel (bessere Händlersuche) aus local.properties (MAPS_API_KEY=...)
+// oder der Umgebungsvariable MAPS_API_KEY. Ohne Schlüssel nutzt die App OpenStreetMap. Nie einchecken.
 val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
@@ -32,10 +32,9 @@ android {
         applicationId = "de.gutscheinwallet"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
 
-        manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
         buildConfigField("String", "MAPS_API_KEY", "\"$mapsApiKey\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -108,7 +107,7 @@ dependencies {
     implementation(libs.datastore.preferences)
     implementation(libs.exifinterface)
 
-    implementation(libs.maps.compose)
+    implementation(libs.osmdroid)
     implementation(libs.places)
     implementation(libs.mlkit.barcode)
     implementation(libs.code.scanner)
@@ -117,6 +116,7 @@ dependencies {
     implementation(libs.coroutines.play.services)
 
     testImplementation(libs.junit)
+    testImplementation(libs.org.json)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.junit)

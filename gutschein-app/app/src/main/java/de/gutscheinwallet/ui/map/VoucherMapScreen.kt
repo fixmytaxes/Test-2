@@ -1,50 +1,65 @@
 package de.gutscheinwallet.ui.map
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.drawable.BitmapDrawable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Map
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.outlined.CenterFocusStrong
+import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.google.android.gms.maps.CameraUpdateFactory
-import com.google.android.gms.maps.model.BitmapDescriptorFactory
-import com.google.android.gms.maps.model.CameraPosition
-import com.google.android.gms.maps.model.LatLng
-import com.google.android.gms.maps.model.LatLngBounds
-import com.google.maps.android.compose.GoogleMap
-import com.google.maps.android.compose.MapUiSettings
-import com.google.maps.android.compose.Marker
-import com.google.maps.android.compose.MarkerState
-import com.google.maps.android.compose.rememberCameraPositionState
 import de.gutscheinwallet.AppContainer
 import de.gutscheinwallet.BuildConfig
 import de.gutscheinwallet.data.Voucher
@@ -52,23 +67,52 @@ import de.gutscheinwallet.data.VoucherDirection
 import de.gutscheinwallet.domain.Urgency
 import de.gutscheinwallet.domain.urgency
 import de.gutscheinwallet.ui.appViewModel
-import de.gutscheinwallet.ui.components.EmptyState
 import de.gutscheinwallet.ui.components.VoucherCard
 import de.gutscheinwallet.ui.list.WalletViewModel
-import de.gutscheinwallet.util.formatEuro
+import de.gutscheinwallet.ui.theme.GiftBlue
+import de.gutscheinwallet.ui.theme.Teal
+import de.gutscheinwallet.ui.theme.Warning
+import kotlinx.coroutines.launch
+import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.BoundingBox
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.CopyrightOverlay
+import org.osmdroid.views.overlay.FolderOverlay
+import org.osmdroid.views.overlay.MapEventsOverlay
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
+import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
+import java.io.File
 import java.time.LocalDate
+import kotlin.math.acos
+import kotlin.math.roundToInt
 
-private val GERMANY_CENTER = LatLng(51.1657, 10.4515)
+private val GERMANY_CENTER = GeoPoint(51.1657, 10.4515)
+private const val GERMANY_ZOOM = 6.0
 
 private enum class MapFilter(val label: String) { ALL("Alle"), RECEIVED("Erhalten"), GIFTED("Verschenkt") }
 
+private val LOCATION_PERMISSIONS = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+
+/**
+ * Interaktive Karte (OpenStreetMap, ohne API-Schlüssel): verschieben, zoomen (Pinch & Tasten),
+ * Gutschein-Pins und der eigene Standort.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VoucherMapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
     val vm = appViewModel { WalletViewModel(container.repository) }
     val all by vm.vouchers.collectAsStateWithLifecycle()
     val today = remember { LocalDate.now() }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
     var filter by rememberSaveable { mutableStateOf(MapFilter.ALL) }
+    var selectedId by rememberSaveable { mutableStateOf<Long?>(null) }
 
     val active = all.orEmpty().filter { it.isActive }.filter {
         when (filter) {
@@ -78,8 +122,55 @@ fun VoucherMapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
         }
     }
     val located = active.filter { it.hasLocation }
+    val selected = located.firstOrNull { it.id == selectedId }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("Gutschein-Karte") }) }) { padding ->
+    val map = rememberMapController(context)
+
+    var hasLocationPermission by remember { mutableStateOf(hasLocationPermission(context)) }
+    var centerOnFix by remember { mutableStateOf(false) }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        hasLocationPermission = result.values.any { it }
+        if (!hasLocationPermission && centerOnFix) {
+            centerOnFix = false
+            scope.launch { snackbar.showSnackbar("Ohne Standortfreigabe kann dein Standort nicht angezeigt werden.") }
+        }
+    }
+    // Beim ersten Öffnen einmal nach dem Standort fragen (für „Du bist hier“ und Vorschläge in der Nähe)
+    var askedOnce by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!hasLocationPermission && !askedOnce) {
+            askedOnce = true
+            permissionLauncher.launch(LOCATION_PERMISSIONS)
+        }
+    }
+    LaunchedEffect(hasLocationPermission) {
+        if (hasLocationPermission) map.enableMyLocation()
+    }
+    LaunchedEffect(centerOnFix, hasLocationPermission) {
+        if (centerOnFix && hasLocationPermission) {
+            centerOnFix = false
+            if (!map.centerOnMyLocation()) snackbar.showSnackbar("Standort wird ermittelt …")
+        }
+    }
+
+    val pinColors = PinColors(received = Teal.toArgb(), gifted = GiftBlue.toArgb(), urgent = Warning.toArgb())
+    LaunchedEffect(located, selectedId) {
+        map.showVouchers(located, selectedId, today, pinColors, onSelect = { selectedId = it })
+    }
+    // Startansicht: alle Gutscheine mit Ort (sonst ganz Deutschland)
+    var fitted by remember { mutableStateOf(false) }
+    LaunchedEffect(all, filter) {
+        if (all == null) return@LaunchedEffect
+        if (!fitted || located.isNotEmpty()) {
+            map.fitTo(located)
+            fitted = true
+        }
+    }
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("Gutschein-Karte") }) },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -87,8 +178,7 @@ fun VoucherMapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 MapFilter.entries.forEach { f ->
-                    FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f.label) },
-                        colors = FilterChipDefaults.filterChipColors())
+                    FilterChip(selected = filter == f, onClick = { filter = f; selectedId = null }, label = { Text(f.label) })
                 }
             }
             Text(
@@ -97,116 +187,275 @@ fun VoucherMapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
-            if (BuildConfig.MAPS_API_KEY.isBlank()) {
-                NoKeyPlaceholder(located, today, container, onOpen)
-            } else {
-                VoucherMap(located, today, onOpen)
-            }
-        }
-    }
-}
+            Box(Modifier.fillMaxSize().clipToBounds()) {
+                MapViewHost(map, onMapTap = { selectedId = null })
 
-@Composable
-private fun VoucherMap(vouchers: List<Voucher>, today: LocalDate, onOpen: (Long) -> Unit) {
-    val camera = rememberCameraPositionState {
-        position = CameraPosition.fromLatLngZoom(GERMANY_CENTER, 5.3f)
-    }
-    var loaded by remember { mutableStateOf(false) }
+                Legend(Modifier.align(Alignment.TopStart).padding(10.dp))
 
-    // Beim ersten Laden auf alle Gutscheine zoomen (sonst ganz Deutschland zeigen)
-    LaunchedEffect(loaded, vouchers.map { it.id }) {
-        if (!loaded || vouchers.isEmpty()) return@LaunchedEffect
-        runCatching {
-            if (vouchers.size == 1) {
-                val v = vouchers.first()
-                camera.animate(CameraUpdateFactory.newLatLngZoom(LatLng(v.latitude!!, v.longitude!!), 13f))
-            } else {
-                val bounds = LatLngBounds.builder().apply {
-                    vouchers.forEach { include(LatLng(it.latitude!!, it.longitude!!)) }
-                }.build()
-                camera.animate(CameraUpdateFactory.newLatLngBounds(bounds, 120))
-            }
-        }
-    }
-
-    Box(Modifier.fillMaxSize()) {
-        GoogleMap(
-            modifier = Modifier.fillMaxSize(),
-            cameraPositionState = camera,
-            uiSettings = MapUiSettings(zoomControlsEnabled = true, mapToolbarEnabled = true),
-            onMapLoaded = { loaded = true },
-        ) {
-            vouchers.forEach { v ->
-                key(v.id) {
-                    val state = remember(v.latitude, v.longitude) { MarkerState(LatLng(v.latitude!!, v.longitude!!)) }
-                    val hue = when {
-                        v.urgency(today) in setOf(Urgency.CRITICAL, Urgency.EXPIRED) -> BitmapDescriptorFactory.HUE_ORANGE
-                        v.direction == VoucherDirection.GIFTED -> BitmapDescriptorFactory.HUE_AZURE
-                        else -> BitmapDescriptorFactory.HUE_GREEN
+                Column(
+                    Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = if (selected != null) 150.dp else 40.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SmallFloatingActionButton(onClick = { selectedId = null; map.fitTo(located) }) {
+                        Icon(Icons.Outlined.CenterFocusStrong, contentDescription = "Alle Gutscheine zeigen")
                     }
-                    Marker(
-                        state = state,
-                        title = v.displayTitle,
-                        snippet = listOfNotNull(
-                            v.currentCents?.let(::formatEuro),
-                            v.placeName.ifBlank { v.address }.takeIf { it.isNotBlank() },
-                            "Tippen für Details",
-                        ).joinToString(" · "),
-                        icon = BitmapDescriptorFactory.defaultMarker(hue),
-                        onInfoWindowClick = { onOpen(v.id) },
-                    )
+                    SmallFloatingActionButton(onClick = {
+                        centerOnFix = true
+                        if (!hasLocationPermission) permissionLauncher.launch(LOCATION_PERMISSIONS)
+                    }) {
+                        Icon(Icons.Outlined.MyLocation, contentDescription = "Mein Standort")
+                    }
                 }
-            }
-        }
-        Surface(
-            modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
-            shape = RoundedCornerShape(12.dp),
-            tonalElevation = 3.dp,
-            shadowElevation = 3.dp,
-        ) {
-            Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                Legend("● Erhalten", MaterialTheme.colorScheme.primary)
-                Legend("● Verschenkt", MaterialTheme.colorScheme.tertiary)
-                Legend("● ≤ 30 Tage / abgelaufen", de.gutscheinwallet.ui.theme.Warning)
+
+                if (selected != null) {
+                    VoucherCard(
+                        voucher = selected,
+                        photoDir = container.photos.dir,
+                        today = today,
+                        onClick = { onOpen(selected.id) },
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = 28.dp),
+                    )
+                } else if (located.isEmpty() && all != null) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 64.dp, bottom = 28.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        tonalElevation = 3.dp,
+                        shadowElevation = 3.dp,
+                    ) {
+                        Text(
+                            "Noch keine Gutscheine mit Ort. Beim Erfassen den Händler aus den Vorschlägen wählen – " +
+                                "dann erscheint er hier.",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun Legend(text: String, color: androidx.compose.ui.graphics.Color) {
-    Text(text, color = color, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+private fun Legend(modifier: Modifier) {
+    Surface(modifier = modifier, shape = RoundedCornerShape(12.dp), tonalElevation = 3.dp, shadowElevation = 3.dp) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            LegendRow("Erhalten", Teal)
+            LegendRow("Verschenkt", GiftBlue)
+            LegendRow("≤ 30 Tage / abgelaufen", Warning)
+        }
+    }
 }
 
 @Composable
-private fun NoKeyPlaceholder(vouchers: List<Voucher>, today: LocalDate, container: AppContainer, onOpen: (Long) -> Unit) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                shape = RoundedCornerShape(18.dp),
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Karte noch nicht eingerichtet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Für die interaktive Google-Karte und die Geschäftssuche braucht die App einen eigenen " +
-                            "Google-Maps-API-Schlüssel. Er wird beim Bauen der App hinterlegt (siehe README). " +
-                            "Bis dahin siehst du hier alle Gutscheine mit Ort als Liste – „Route“ in der Detailansicht " +
-                            "öffnet trotzdem Google Maps.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+private fun LegendRow(text: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(color = color, shape = CircleShape, modifier = Modifier.size(10.dp)) {}
+        Spacer(Modifier.width(6.dp))
+        Text(text, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun MapViewHost(map: MapController, onMapTap: () -> Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val tap by rememberUpdatedState(onMapTap)
+    DisposableEffect(map) {
+        map.onMapTap = { tap() }
+        onDispose { map.dispose() }
+    }
+    DisposableEffect(lifecycleOwner, map) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> map.resume()
+                Lifecycle.Event.ON_PAUSE -> map.pause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    // osmdroid zeichnet sonst über die eigenen Grenzen hinaus (z. B. über die Filterleiste)
+    AndroidView(factory = { map.view }, modifier = Modifier.fillMaxSize().clipToBounds())
+}
+
+@Composable
+private fun rememberMapController(context: Context): MapController = remember { MapController(context) }
+
+private data class PinColors(val received: Int, val gifted: Int, val urgent: Int)
+
+/** Kapselt die osmdroid-MapView (klassisches Android-View) für Compose. */
+private class MapController(context: Context) {
+
+    init {
+        // Pflicht laut OSM-Nutzungsrichtlinie: eindeutiger User-Agent; Kachel-Cache im App-Cache
+        Configuration.getInstance().apply {
+            load(context, context.getSharedPreferences("osmdroid", Context.MODE_PRIVATE))
+            userAgentValue = "${BuildConfig.APPLICATION_ID}/${BuildConfig.VERSION_NAME}"
+            osmdroidBasePath = File(context.cacheDir, "osmdroid")
+            osmdroidTileCache = File(context.cacheDir, "osmdroid/tiles")
+        }
+    }
+
+    var onMapTap: () -> Unit = {}
+
+    val view: MapView = MapView(context).apply {
+        setTileSource(TileSourceFactory.MAPNIK)
+        setMultiTouchControls(true)
+        isTilesScaledToDpi = true
+        isHorizontalMapRepetitionEnabled = false
+        isVerticalMapRepetitionEnabled = false
+        setScrollableAreaLimitLatitude(MapView.getTileSystem().maxLatitude, MapView.getTileSystem().minLatitude, 0)
+        setMinZoomLevel(3.0)
+        setMaxZoomLevel(19.0)
+        zoomController.setVisibility(CustomZoomButtonsController.Visibility.SHOW_AND_FADEOUT)
+        controller.setZoom(GERMANY_ZOOM)
+        controller.setCenter(GERMANY_CENTER)
+    }
+
+    private val markers = FolderOverlay()
+    private var myLocation: MyLocationNewOverlay? = null
+    private val pinCache = HashMap<Pair<Int, Boolean>, BitmapDrawable>()
+
+    init {
+        // Tipp auf freie Kartenfläche schließt die Gutschein-Karte unten (liegt unter den Pins)
+        view.overlays.add(MapEventsOverlay(object : MapEventsReceiver {
+            override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean { onMapTap(); return false }
+            override fun longPressHelper(p: GeoPoint?): Boolean = false
+        }))
+        view.overlays.add(markers)
+        view.overlays.add(CopyrightOverlay(context))
+    }
+
+    fun showVouchers(vouchers: List<Voucher>, selectedId: Long?, today: LocalDate, colors: PinColors, onSelect: (Long) -> Unit) {
+        markers.items.toList().forEach { (it as? Marker)?.onDetach(view) }
+        markers.items.clear()
+        // Ausgewählter Pin zuletzt, damit er oben liegt
+        vouchers.sortedBy { it.id == selectedId }.forEach { v ->
+            val color = when {
+                v.urgency(today) == Urgency.CRITICAL || v.urgency(today) == Urgency.EXPIRED -> colors.urgent
+                v.direction == VoucherDirection.GIFTED -> colors.gifted
+                else -> colors.received
+            }
+            val marker = Marker(view).apply {
+                position = GeoPoint(v.latitude!!, v.longitude!!)
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                icon = pin(color, large = v.id == selectedId)
+                title = v.displayTitle
+                setInfoWindow(null)
+                setOnMarkerClickListener { _, _ -> onSelect(v.id); true }
+            }
+            markers.add(marker)
+        }
+        view.invalidate()
+    }
+
+    fun fitTo(vouchers: List<Voucher>) {
+        val points = vouchers.map { GeoPoint(it.latitude!!, it.longitude!!) }
+        val action = {
+            when {
+                points.isEmpty() -> {
+                    view.controller.setZoom(GERMANY_ZOOM)
+                    view.controller.setCenter(GERMANY_CENTER)
+                }
+                points.size == 1 -> {
+                    view.controller.setZoom(14.0)
+                    view.controller.setCenter(points.first())
+                }
+                else -> {
+                    val box = BoundingBox.fromGeoPointsSafe(points)
+                    // kleiner Rand, damit Pins nicht am Kartenrand kleben
+                    val padded = box.increaseByScale(1.25f)
+                    view.zoomToBoundingBox(padded, false, (48 * view.resources.displayMetrics.density).roundToInt())
+                    if (view.zoomLevelDouble > 15.0) view.controller.setZoom(15.0)
                 }
             }
         }
-        if (vouchers.isEmpty()) {
-            item { EmptyState(Icons.Outlined.Map, "Noch keine Orte", "Wähle beim Erfassen einen Adressvorschlag aus, dann erscheint der Gutschein hier.") }
-        }
-        items(vouchers.sortedBy { it.address }, key = { it.id }) { v ->
-            VoucherCard(v, container.photos.dir, today, onClick = { onOpen(v.id) })
-        }
+        if (view.isLayoutOccurred) action() else view.addOnFirstLayoutListener { _, _, _, _, _ -> action() }
     }
+
+    fun enableMyLocation() {
+        if (myLocation != null) return
+        val overlay = MyLocationNewOverlay(GpsMyLocationProvider(view.context), view)
+        overlay.enableMyLocation()
+        view.overlays.add(overlay)
+        myLocation = overlay
+        view.invalidate()
+    }
+
+    /** @return false, wenn der Standort noch nicht bekannt ist (dann wird beim ersten Fix zentriert). */
+    fun centerOnMyLocation(): Boolean {
+        val overlay = myLocation ?: return false
+        overlay.myLocation?.let {
+            view.controller.animateTo(it, 15.0, 700L)
+            return true
+        }
+        overlay.runOnFirstFix {
+            view.post { overlay.myLocation?.let { view.controller.animateTo(it, 15.0, 700L) } }
+        }
+        return false
+    }
+
+    private var resumed = false
+
+    fun resume() {
+        resumed = true
+        view.onResume()
+        myLocation?.enableMyLocation()
+    }
+
+    /** GPS aus, solange die Karte nicht sichtbar ist (Akku). */
+    fun pause() {
+        resumed = false
+        myLocation?.disableMyLocation()
+        view.onPause()
+    }
+
+    fun dispose() {
+        myLocation?.disableMyLocation()
+        view.onDetach()
+    }
+
+    private fun pin(color: Int, large: Boolean): BitmapDrawable = pinCache.getOrPut(color to large) {
+        BitmapDrawable(view.resources, drawPin(view.context, color, large))
+    }
+}
+
+/** Tropfenförmiger Kartenpin mit weißem Rand und weißem Punkt. */
+private fun drawPin(context: Context, color: Int, large: Boolean): Bitmap {
+    val density = context.resources.displayMetrics.density
+    val w = ((if (large) 40 else 30) * density).roundToInt()
+    val h = (w * 1.4f).roundToInt()
+    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    val stroke = 2f * density
+    val shadow = 2f * density
+    val r = w / 2f - stroke - shadow
+    val cx = w / 2f
+    val cy = r + stroke + shadow / 2
+    val tipY = h - stroke - shadow
+    val distance = tipY - cy
+    val phi = Math.toDegrees(acos((r / distance).toDouble())).toFloat()
+    val path = Path().apply {
+        moveTo(cx, tipY)
+        arcTo(RectF(cx - r, cy - r, cx + r, cy + r), 90f + phi, 360f - 2 * phi)
+        close()
+    }
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        this.color = color
+        setShadowLayer(shadow, 0f, shadow / 2, 0x55000000)
+    }
+    canvas.drawPath(path, paint)
+    paint.clearShadowLayer()
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = stroke
+    paint.color = android.graphics.Color.WHITE
+    canvas.drawPath(path, paint)
+    paint.style = Paint.Style.FILL
+    canvas.drawCircle(cx, cy, r * 0.38f, paint)
+    return bitmap
+}
+
+private fun hasLocationPermission(context: Context): Boolean = LOCATION_PERMISSIONS.any {
+    ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
 }

@@ -1,6 +1,7 @@
 package de.gutscheinwallet.data
 
 import de.gutscheinwallet.domain.statutoryLimitation
+import de.gutscheinwallet.info.CompanyInfo
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
 
@@ -65,6 +66,12 @@ class VoucherRepository(
         }
     }
 
+    /** Übernimmt recherchierte Infos – nur in Felder, die noch leer sind (Eingaben haben Vorrang). */
+    suspend fun applyCompanyInfo(id: Long, info: CompanyInfo) {
+        val v = dao.get(id) ?: return
+        dao.update(v.withCompanyInfo(info))
+    }
+
     suspend fun markNotified(id: Long, deadline: LocalDate, level: Int) =
         dao.markNotified(id, deadline.toEpochDay(), level)
 
@@ -85,3 +92,22 @@ fun Voucher.withComputedLimitation(): Voucher {
     val base = issueDate ?: return copy(limitationDate = null)
     return copy(limitationDate = statutoryLimitation(base))
 }
+
+fun Voucher.withCompanyInfo(info: CompanyInfo): Voucher {
+    val takesDescription = companyInfo.isBlank() && info.description.isNotBlank()
+    val takesSource = takesDescription || infoSource.isBlank()
+    return copy(
+        website = website.ifBlank { info.website },
+        phone = phone.ifBlank { info.phone },
+        openingHours = openingHours.ifBlank { info.openingHours },
+        companyInfo = companyInfo.ifBlank { info.description },
+        infoSource = if (takesSource) info.source.ifBlank { infoSource } else infoSource,
+        infoSourceUrl = if (takesSource) info.sourceUrl.ifBlank { infoSourceUrl } else infoSourceUrl,
+        infoLookedUp = true,
+    )
+}
+
+/** Braucht dieser Gutschein noch eine Online-Recherche? */
+val Voucher.needsInfoLookup: Boolean
+    get() = !infoLookedUp && issuer.isNotBlank() && type != VoucherType.PERSONAL &&
+        (website.isBlank() || companyInfo.isBlank())

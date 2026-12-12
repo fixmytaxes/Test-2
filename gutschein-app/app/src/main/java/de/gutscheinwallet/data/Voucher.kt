@@ -1,5 +1,6 @@
 package de.gutscheinwallet.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import java.time.LocalDate
@@ -72,6 +73,17 @@ data class Voucher(
     val latitude: Double? = null,
     val longitude: Double? = null,
     val website: String = "",
+    @ColumnInfo(defaultValue = "") val phone: String = "",
+    @ColumnInfo(defaultValue = "") val openingHours: String = "",
+    /** Kurzinfo zum Unternehmen (automatisch recherchiert oder selbst eingetragen). */
+    @ColumnInfo(defaultValue = "") val companyInfo: String = "",
+    /** Quelle der automatisch ergänzten Infos, z. B. „Wikipedia“, mit Link. */
+    @ColumnInfo(defaultValue = "") val infoSource: String = "",
+    @ColumnInfo(defaultValue = "") val infoSourceUrl: String = "",
+    /** OpenStreetMap-Objekt des Geschäfts, z. B. „N123456“ (für die Recherche). */
+    @ColumnInfo(defaultValue = "") val osmRef: String = "",
+    /** Online-Recherche wurde bereits durchgeführt. */
+    @ColumnInfo(defaultValue = "0") val infoLookedUp: Boolean = false,
     val onlineRedeemable: Boolean = false,
     val notes: String = "",
     /** Dateinamen im App-Speicher (Ordner photos/). */
@@ -94,4 +106,7 @@ data class Voucher(
 
     val displayTitle: String
         get() = title.ifBlank { issuer.ifBlank { "Gutschein" } }
+
+    /** Händler ist Pflicht – außer bei persönlichen Gutscheinen (dort zählt die Bezeichnung). */
+    val needsIssuer: Boolean get() = type != VoucherType.PERSONAL
 }
