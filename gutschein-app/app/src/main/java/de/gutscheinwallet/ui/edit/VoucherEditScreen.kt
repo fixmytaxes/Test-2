@@ -1,0 +1,584 @@
+package de.gutscheinwallet.ui.edit
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import de.gutscheinwallet.AppContainer
+import de.gutscheinwallet.data.CodeFormat
+import de.gutscheinwallet.data.VoucherDirection
+import de.gutscheinwallet.data.VoucherType
+import de.gutscheinwallet.ui.appViewModel
+import de.gutscheinwallet.util.formatDe
+import java.io.File
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VoucherEditScreen(
+    container: AppContainer,
+    id: Long,
+    initialDirection: VoucherDirection,
+    onDone: (Long) -> Unit,
+    onCancel: () -> Unit,
+) {
+    val vm = appViewModel(key = "edit-$id") { VoucherEditViewModel(container, id, initialDirection) }
+    val context = LocalContext.current
+    val snackbar = remember { SnackbarHostState() }
+    val d = vm.draft
+
+    LaunchedEffect(vm.message) {
+        vm.message?.let {
+            snackbar.showSnackbar(it)
+            vm.message = null
+        }
+    }
+
+    // Kamera-App des Geräts: speichert das Foto in voller Auflösung in unsere Datei
+    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        vm.onCaptureResult(context, ok)
+    }
+    var gallerySide by remember { mutableStateOf(PhotoSide.FRONT) }
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        vm.onGalleryPicked(context, uri, gallerySide)
+    }
+    var manualCodeDialog by remember { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (id == 0L) "Neuer Gutschein" else "Gutschein bearbeiten") },
+                navigationIcon = {
+                    IconButton(onClick = onCancel) { Icon(Icons.Outlined.Close, contentDescription = "Abbrechen") }
+                },
+                actions = {
+                    TextButton(onClick = { vm.save(onDone) }, enabled = vm.loaded) { Text("Speichern") }
+                },
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
+        if (!vm.loaded) {
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            return@Scaffold
+        }
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                VoucherDirection.entries.forEachIndexed { index, direction ->
+                    SegmentedButton(
+                        selected = d.direction == direction,
+                        onClick = { vm.update { it.copy(direction = direction) } },
+                        shape = SegmentedButtonDefaults.itemShape(index, VoucherDirection.entries.size),
+                    ) { Text(if (direction == VoucherDirection.RECEIVED) "Erhalten (meiner)" else "Verschenkt") }
+                }
+            }
+
+            // ---------- Foto & Code ----------
+            FormCard("Foto & Code") {
+                if (vm.busy) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text("Foto wird gespeichert und nach QR-/Strichcodes durchsucht …", style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(8.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PhotoSide.entries.forEach { side ->
+                        PhotoSlot(
+                            label = if (side == PhotoSide.FRONT) "Vorderseite" else "Rückseite",
+                            file = vm.photoFile(if (side == PhotoSide.FRONT) d.photoFront else d.photoBack),
+                            onCamera = { takePicture.launch(vm.prepareCapture(side)) },
+                            onGallery = {
+                                gallerySide = side
+                                pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            onRemove = { vm.removePhoto(side) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                if (d.barcodeValue != null && d.barcodeFormat != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.QrCodeScanner, contentDescription = null)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                                Text("${d.barcodeFormat.label} hinterlegt", fontWeight = FontWeight.SemiBold)
+                                Text(d.barcodeValue, fontFamily = FontFamily.Monospace, maxLines = 2,
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                            IconButton(onClick = vm::removeCode) { Icon(Icons.Outlined.Delete, contentDescription = "Code entfernen") }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { vm.scanLive(context) }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Code live scannen")
+                    }
+                    TextButton(onClick = { manualCodeDialog = true }) { Text("Manuell") }
+                }
+                Text(
+                    "Tipp: Ein Foto mit gut lesbarem QR-Code genügt – der Code wird automatisch übernommen und " +
+                        "später groß zum Vorzeigen angezeigt. Das Originalfoto bleibt jederzeit abrufbar.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            // ---------- Was ----------
+            FormCard("Gutschein") {
+                ChipRow(VoucherType.entries.map { it.label }, selected = d.type.label) { label ->
+                    val type = VoucherType.entries.first { it.label == label }
+                    vm.update {
+                        it.copy(
+                            type = type,
+                            // persönliche Gutscheine verjähren praktisch nicht relevant -> Automatik aus
+                            limitationAuto = if (type == VoucherType.PERSONAL) false else it.limitationAuto,
+                            limitationDate = if (type == VoucherType.PERSONAL && it.limitationAuto) null else it.limitationDate,
+                        )
+                    }
+                }
+                Text(d.type.hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Field("Bezeichnung *", d.title, { v -> vm.update { it.copy(title = v) } },
+                    placeholder = "z. B. Buchgutschein, Wellness-Tag", isError = vm.showErrors && vm.titleMissing)
+                Field("Händler / Anbieter", d.issuer, { v -> vm.update { it.copy(issuer = v) } }, placeholder = "z. B. Thalia, Therme Erding")
+                Field("Kategorie", d.category, { v -> vm.update { it.copy(category = v) } })
+                val categories by vm.categories.collectAsState()
+                ChipRow((categories + VoucherEditViewModel.CATEGORY_SUGGESTIONS).distinct(), selected = d.category) { c ->
+                    vm.update { it.copy(category = if (it.category == c) "" else c) }
+                }
+            }
+
+            // ---------- Wer ----------
+            FormCard(if (d.direction == VoucherDirection.GIFTED) "Für wen?" else "Von wem?") {
+                Field(if (d.direction == VoucherDirection.GIFTED) "Beschenkte Person" else "Geschenkt von", d.person,
+                    { v -> vm.update { it.copy(person = v) } }, capitalization = KeyboardCapitalization.Words)
+                val persons by vm.persons.collectAsState()
+                if (persons.isNotEmpty()) {
+                    ChipRow(persons.take(12), selected = d.person) { p -> vm.update { it.copy(person = p) } }
+                }
+                Field("Anlass", d.occasion, { v -> vm.update { it.copy(occasion = v) } })
+                ChipRow(VoucherEditViewModel.OCCASION_SUGGESTIONS, selected = d.occasion) { o ->
+                    vm.update { it.copy(occasion = if (it.occasion == o) "" else o) }
+                }
+            }
+
+            // ---------- Wert & Code ----------
+            FormCard("Wert & Zugangsdaten") {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = vm.valueText,
+                        onValueChange = { vm.valueText = it },
+                        label = { Text(d.type.valueLabel) },
+                        singleLine = true,
+                        isError = vm.valueError,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = vm.remainingText,
+                        onValueChange = { vm.remainingText = it },
+                        label = { Text("Restwert €") },
+                        placeholder = { Text("= Wert") },
+                        singleLine = true,
+                        isError = vm.remainingError,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Field("Gutscheincode / Nummer", d.code, { v -> vm.update { it.copy(code = v) } }, monospace = true)
+                Field("PIN", d.pin, { v -> vm.update { it.copy(pin = v) } }, monospace = true)
+            }
+
+            // ---------- Fristen ----------
+            FormCard("Fristen & Erinnerung") {
+                DateField("Kauf- / Ausstellungsdatum", d.issueDate) { date -> vm.update { it.copy(issueDate = date) } }
+                Text(
+                    "Maßgeblich für die Verjährung ist der Kauf des Gutscheins – bei Geschenken also das Datum, " +
+                        "an dem der Schenkende ihn gekauft hat (meist auf dem Gutschein aufgedruckt).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                DateField("Gültig bis (aufgedruckt)", d.expiryDate) { date -> vm.update { it.copy(expiryDate = date) } }
+                HorizontalDivider()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Verjährung automatisch berechnen", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            vm.computedLimitation?.let { "Verjährt mit Ablauf des ${it.formatDe()}" }
+                                ?: if (d.limitationAuto) "Kaufdatum fehlt" else "3 Jahre ab Ende des Kaufjahres",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = d.limitationAuto, onCheckedChange = { auto -> vm.update { it.copy(limitationAuto = auto) } })
+                }
+                if (!d.limitationAuto) {
+                    DateField("Verjährung (manuell)", d.limitationDate) { date -> vm.update { it.copy(limitationDate = date) } }
+                }
+                HorizontalDivider()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Vor Ablauf erinnern", style = MaterialTheme.typography.bodyLarge)
+                        Text("Vorlaufzeiten in den Einstellungen", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = d.remindersEnabled, onCheckedChange = { on -> vm.update { it.copy(remindersEnabled = on) } })
+                }
+            }
+
+            // ---------- Ort ----------
+            FormCard("Wo einlösbar?") {
+                AddressField(vm)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Auch online einlösbar", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Switch(checked = d.onlineRedeemable, onCheckedChange = { on -> vm.update { it.copy(onlineRedeemable = on) } })
+                }
+                Field("Website", d.website, { v -> vm.update { it.copy(website = v) } },
+                    keyboardType = KeyboardType.Uri, capitalization = KeyboardCapitalization.None)
+            }
+
+            FormCard("Notizen") {
+                OutlinedTextField(
+                    value = d.notes,
+                    onValueChange = { v -> vm.update { it.copy(notes = v) } },
+                    placeholder = { Text("Bedingungen, Öffnungszeiten, Telefonnummer, Ideen …") },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                )
+            }
+
+            Button(onClick = { vm.save(onDone) }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Text("Speichern")
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+
+    if (vm.codeChoices.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { vm.codeChoices = emptyList() },
+            title = { Text("Mehrere Codes erkannt") },
+            text = {
+                Column {
+                    vm.codeChoices.forEach { code ->
+                        ListItem(
+                            headlineContent = { Text(code.format.label) },
+                            supportingContent = { Text(code.value, fontFamily = FontFamily.Monospace, maxLines = 2) },
+                            modifier = Modifier.clickable { vm.applyCode(code) },
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.codeChoices = emptyList() }) { Text("Keinen") } },
+        )
+    }
+
+    if (manualCodeDialog) {
+        ManualCodeDialog(
+            initial = d.barcodeValue ?: d.code,
+            onDismiss = { manualCodeDialog = false },
+            onSave = { value, format -> vm.setManualCode(value, format); manualCodeDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun FormCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun Field(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    placeholder: String? = null,
+    isError: Boolean = false,
+    monospace: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    capitalization: KeyboardCapitalization = KeyboardCapitalization.Sentences,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        placeholder = placeholder?.let { { Text(it) } },
+        singleLine = true,
+        isError = isError,
+        textStyle = if (monospace) MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace)
+        else MaterialTheme.typography.bodyLarge,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, capitalization = capitalization),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun ChipRow(options: List<String>, selected: String, onSelect: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        options.forEach { option ->
+            FilterChip(selected = option == selected, onClick = { onSelect(option) }, label = { Text(option) })
+        }
+    }
+}
+
+@Composable
+private fun PhotoSlot(
+    label: String,
+    file: File?,
+    onCamera: () -> Unit,
+    onGallery: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1.4f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .clickable(onClick = onCamera),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (file != null) {
+                AsyncImage(model = file, contentDescription = label, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                IconButton(
+                    onClick = onRemove,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(32.dp)
+                        .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.5f)),
+                ) { Icon(Icons.Outlined.Close, contentDescription = "Foto entfernen", tint = Color.White) }
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Outlined.PhotoCamera, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(label, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+        Row {
+            IconButton(onClick = onCamera) { Icon(Icons.Outlined.PhotoCamera, contentDescription = "$label fotografieren") }
+            IconButton(onClick = onGallery) { Icon(Icons.Outlined.Image, contentDescription = "$label aus Galerie") }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DateField(label: String, date: LocalDate?, onChange: (LocalDate?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        OutlinedTextField(
+            value = date?.formatDe() ?: "",
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            placeholder = { Text("TT.MM.JJJJ") },
+            trailingIcon = {
+                if (date != null) {
+                    IconButton(onClick = { onChange(null) }) { Icon(Icons.Outlined.Close, contentDescription = "Datum entfernen") }
+                } else {
+                    Icon(Icons.Outlined.CalendarMonth, contentDescription = null)
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        // Fläche über dem Feld (ohne das Löschen-Symbol) öffnet den Kalender
+        Box(Modifier.matchParentSize().padding(end = 56.dp).clickable { open = true })
+    }
+    if (open) {
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = (date ?: LocalDate.now()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+        DatePickerDialog(
+            onDismissRequest = { open = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { onChange(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
+                    open = false
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { open = false }) { Text("Abbrechen") } },
+        ) {
+            DatePicker(state = state, title = { Text(label, Modifier.padding(start = 24.dp, top = 16.dp)) })
+        }
+    }
+}
+
+@Composable
+private fun AddressField(vm: VoucherEditViewModel) {
+    val d = vm.draft
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        OutlinedTextField(
+            value = vm.addressQuery,
+            onValueChange = vm::onAddressQuery,
+            label = { Text("Adresse oder Geschäft suchen") },
+            placeholder = { Text("z. B. Thalia Schildergasse Köln") },
+            leadingIcon = { Icon(Icons.Outlined.Place, contentDescription = null) },
+            trailingIcon = {
+                when {
+                    vm.searchingAddress -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    vm.addressQuery.isNotEmpty() -> IconButton(onClick = vm::clearAddress) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Adresse löschen")
+                    }
+                }
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (vm.suggestions.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column {
+                    vm.suggestions.forEach { s ->
+                        ListItem(
+                            headlineContent = { Text(s.primary, maxLines = 1) },
+                            supportingContent = { Text(s.secondary, maxLines = 1) },
+                            leadingContent = { Icon(Icons.Outlined.Place, contentDescription = null) },
+                            modifier = Modifier.clickable { vm.selectSuggestion(s) },
+                        )
+                    }
+                }
+            }
+        }
+        val status = when {
+            d.hasLocation -> "✓ Auf der Karte: ${listOf(d.placeName, d.address).filter { it.isNotBlank() }.joinToString(", ")}"
+            d.address.isNotBlank() -> "Vorschlag auswählen, damit der Gutschein auf der Karte erscheint."
+            vm.usesGooglePlaces -> "Vorschläge von Google Maps (auch Geschäftsnamen)."
+            else -> "Vorschläge über den Android-Geocoder. Mit Google-API-Schlüssel werden auch Geschäfte gefunden."
+        }
+        Text(status, style = MaterialTheme.typography.bodySmall,
+            color = if (d.hasLocation) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun ManualCodeDialog(initial: String, onDismiss: () -> Unit, onSave: (String, CodeFormat) -> Unit) {
+    var value by remember { mutableStateOf(initial) }
+    var format by remember { mutableStateOf(CodeFormat.QR_CODE) }
+    val options = listOf(CodeFormat.QR_CODE, CodeFormat.CODE_128, CodeFormat.EAN_13, CodeFormat.PDF_417, CodeFormat.AZTEC)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Code manuell hinterlegen") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Der Inhalt wird als Code angezeigt, den die Kasse scannen kann. Das Format sollte dem Original entsprechen.",
+                    style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(value = value, onValueChange = { value = it }, label = { Text("Inhalt") }, singleLine = true)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    options.forEach { f -> FilterChip(selected = f == format, onClick = { format = f }, label = { Text(f.label) }) }
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = value.isNotBlank(), onClick = { onSave(value.trim(), format) }) { Text("Übernehmen") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+    )
+}

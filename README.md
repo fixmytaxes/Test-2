@@ -2,6 +2,8 @@
 
 Eine schlanke Kassen-App für Getränkeverkauf und Thekendienst – gemacht für das iPad, funktioniert aber genauso auf dem Handy oder am Laptop. Die App läuft komplett im Browser, braucht keinen Server und funktioniert nach dem ersten Aufruf auch offline.
 
+> **Außerdem in diesem Repository:** [Gutschein-Wallet](gutschein-app/README.md), eine Android-App, die Gutscheine sammelt und an Fristen und Verjährung erinnert (Ordner `gutschein-app/`).
+
 ## Funktionen
 
 **Kasse (Startseite)**

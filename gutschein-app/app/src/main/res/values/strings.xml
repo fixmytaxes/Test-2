@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Gutschein-Wallet</string>
+    <string name="channel_deadlines">Fristen &amp; Verjährung</string>
+    <string name="channel_deadlines_desc">Erinnert rechtzeitig, bevor ein Gutschein abläuft oder verjährt.</string>
+    <string name="channel_monthly">Monatsübersicht</string>
+    <string name="channel_monthly_desc">Zu Monatsbeginn eine Übersicht aller aktiven Gutscheine.</string>
+</resources>
