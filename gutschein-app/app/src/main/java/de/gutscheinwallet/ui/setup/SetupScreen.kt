@@ -77,8 +77,10 @@ import de.gutscheinwallet.nearby.NearbyStatus
 import de.gutscheinwallet.reminders.Notifications
 import de.gutscheinwallet.security.AppLock
 import de.gutscheinwallet.ui.theme.Warning
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
 /** Ergebnis der Prüfung, ob Android die App bei Nichtnutzung einschränkt. */
@@ -173,7 +175,8 @@ fun SetupScreen(container: AppContainer, firstRun: Boolean, onDone: () -> Unit) 
         scope.launch {
             container.settings.setOnboardingDone(true)
             container.settings.setSetupBannerDismissed(false)
-            onDone()
+            // Navigation nur auf dem Main-Thread (DataStore kann auf IO fortsetzen).
+            withContext(Dispatchers.Main.immediate) { onDone() }
         }
     }
     Scaffold(

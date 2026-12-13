@@ -32,8 +32,8 @@ android {
         applicationId = "de.gutscheinwallet"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.4.1"
 
         buildConfigField("String", "MAPS_API_KEY", "\"$mapsApiKey\"")
 
@@ -129,4 +129,27 @@ dependencies {
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
     debugImplementation(libs.compose.ui.test.manifest)
+}
+
+// Robolectric lädt seine Android-Laufzeit (~200 MB) sonst erst während der Tests
+// per einfachem HTTP-Download – in CI bricht das gelegentlich ab. Deshalb holt
+// Gradle die Datei (mit Cache und Wiederholungen), und Robolectric läuft offline.
+// Die Version muss zu sdk = [35] in den Tests und zur Robolectric-Version passen.
+val robolectricRuntime: Configuration by configurations.creating { isTransitive = false }
+
+dependencies {
+    robolectricRuntime("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
+}
+
+val robolectricJarsDir = layout.buildDirectory.dir("robolectric-jars")
+
+val prepareRobolectricJars by tasks.registering(Sync::class) {
+    from(robolectricRuntime)
+    into(robolectricJarsDir)
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(prepareRobolectricJars)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricJarsDir.get().asFile.absolutePath)
 }
