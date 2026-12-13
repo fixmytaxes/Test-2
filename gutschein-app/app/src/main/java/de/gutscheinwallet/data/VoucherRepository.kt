@@ -97,6 +97,7 @@ fun Voucher.withCompanyInfo(info: CompanyInfo): Voucher {
     val takesDescription = companyInfo.isBlank() && info.description.isNotBlank()
     val takesSource = takesDescription || infoSource.isBlank()
     return copy(
+        category = category.ifBlank { info.category },
         website = website.ifBlank { info.website },
         phone = phone.ifBlank { info.phone },
         openingHours = openingHours.ifBlank { info.openingHours },
@@ -110,4 +111,4 @@ fun Voucher.withCompanyInfo(info: CompanyInfo): Voucher {
 /** Braucht dieser Gutschein noch eine Online-Recherche? */
 val Voucher.needsInfoLookup: Boolean
     get() = !infoLookedUp && issuer.isNotBlank() && type != VoucherType.PERSONAL &&
-        (website.isBlank() || companyInfo.isBlank())
+        (website.isBlank() || companyInfo.isBlank() || category.isBlank())

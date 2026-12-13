@@ -44,7 +44,7 @@ class OnlineSourcesTest {
     @Test
     fun nominatimExtratags() {
         val json = """
-            [{"place_id":1,"osm_type":"node","osm_id":123456,"lat":"50.9375","lon":"6.9532","name":"Thalia",
+            [{"place_id":1,"osm_type":"node","osm_id":123456,"lat":"50.9375","lon":"6.9532","name":"Thalia","category":"shop","type":"books",
               "display_name":"Thalia, 31, Schildergasse, Köln, Deutschland",
               "extratags":{"contact:website":"https://www.thalia.de/","opening_hours":"Mo-Sa 09:30-20:00",
                 "phone":"+49 221 123456","brand:wikidata":"Q2408854"}}]
@@ -55,6 +55,8 @@ class OnlineSourcesTest {
         assertEquals("+49 221 123456", d.phone)
         assertEquals("Q2408854", d.wikidata)
         assertEquals("Mo-Sa 09:30-20:00", d.openingHours)
+        assertEquals("shop", d.osmKey)
+        assertEquals("books", d.osmValue)
         assertNull(parseNominatim("[]"))
     }
 

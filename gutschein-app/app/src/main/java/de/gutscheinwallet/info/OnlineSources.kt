@@ -70,6 +70,9 @@ data class OsmDetails(
     val latitude: Double? = null,
     val longitude: Double? = null,
     val address: String = "",
+    /** OSM-Hauptschlüssel und Wert, z. B. shop / books */
+    val osmKey: String = "",
+    val osmValue: String = "",
 )
 
 /** Erstes Ergebnis einer Nominatim-Antwort (lookup oder search, format=jsonv2). */
@@ -88,6 +91,8 @@ fun parseNominatim(json: String): OsmDetails? {
         latitude = o.optString("lat").toDoubleOrNull(),
         longitude = o.optString("lon").toDoubleOrNull(),
         address = o.optString("display_name"),
+        osmKey = o.optString("category"),
+        osmValue = o.optString("type"),
     )
 }
 

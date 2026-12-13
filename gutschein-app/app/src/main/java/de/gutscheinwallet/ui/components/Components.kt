@@ -32,12 +32,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import de.gutscheinwallet.data.Voucher
 import de.gutscheinwallet.data.VoucherDirection
 import de.gutscheinwallet.data.VoucherType
@@ -51,7 +49,6 @@ import de.gutscheinwallet.ui.theme.Warning
 import de.gutscheinwallet.util.formatDe
 import de.gutscheinwallet.util.formatEuro
 import de.gutscheinwallet.util.relativeDays
-import java.io.File
 import java.time.LocalDate
 
 fun Urgency.color(): Color = when (this) {
@@ -60,12 +57,6 @@ fun Urgency.color(): Color = when (this) {
     Urgency.SOON -> Color(0xFFCA8A04)
     Urgency.LATER -> Calm
     Urgency.NONE -> Color.Gray
-}
-
-fun VoucherType.icon(): ImageVector = when (this) {
-    VoucherType.VALUE -> Icons.Outlined.CardGiftcard
-    VoucherType.SERVICE -> Icons.Outlined.Celebration
-    VoucherType.PERSONAL -> Icons.Outlined.Favorite
 }
 
 /** Farbiger Hinweis zur nächsten Frist, z. B. „noch 12 Tage“. */
@@ -114,7 +105,6 @@ fun Pill(text: String, color: Color, modifier: Modifier = Modifier) {
 @Composable
 fun VoucherCard(
     voucher: Voucher,
-    photoDir: File,
     today: LocalDate,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -128,33 +118,7 @@ fun VoucherCard(
         shape = RoundedCornerShape(18.dp),
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            val photo = voucher.photoFront?.let { File(photoDir, it) }?.takeIf { it.exists() }
-            Box(
-                Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        if (gifted) MaterialTheme.colorScheme.tertiaryContainer
-                        else MaterialTheme.colorScheme.primaryContainer,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (photo != null) {
-                    AsyncImage(
-                        model = photo,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(56.dp),
-                    )
-                } else {
-                    Icon(
-                        voucher.type.icon(),
-                        contentDescription = null,
-                        tint = if (gifted) MaterialTheme.colorScheme.onTertiaryContainer
-                        else MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                }
-            }
+            VoucherBadge(voucher, size = 52.dp)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(

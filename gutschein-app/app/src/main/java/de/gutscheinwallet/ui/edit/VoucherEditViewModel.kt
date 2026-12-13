@@ -17,6 +17,7 @@ import de.gutscheinwallet.data.VoucherType
 import de.gutscheinwallet.data.needsInfoLookup
 import de.gutscheinwallet.data.withCompanyInfo
 import de.gutscheinwallet.data.withComputedLimitation
+import de.gutscheinwallet.domain.Category
 import de.gutscheinwallet.info.CompanyInfoLookup
 import de.gutscheinwallet.places.AddressSuggestion
 import de.gutscheinwallet.places.ResolvedPlace
@@ -51,6 +52,7 @@ data class CropRequest(
 enum class InfoStatus { IDLE, SEARCHING, FOUND, NOTHING, OFFLINE }
 
 private data class AutoFilled(
+    val category: String = "",
     val website: String = "",
     val phone: String = "",
     val openingHours: String = "",
@@ -214,6 +216,7 @@ class VoucherEditViewModel(
     private fun applyPlace(place: ResolvedPlace, takeName: Boolean) {
         addressQuery = place.address
         autoFilled = autoFilled.copy(
+            category = if (draft.category.isBlank()) place.category else autoFilled.category,
             website = if (draft.website.isBlank()) place.website else autoFilled.website,
             phone = if (draft.phone.isBlank()) place.phone else autoFilled.phone,
         )
@@ -224,6 +227,7 @@ class VoucherEditViewModel(
             latitude = place.latitude,
             longitude = place.longitude,
             osmRef = place.osmRef,
+            category = draft.category.ifBlank { place.category },
             website = draft.website.ifBlank { place.website },
             phone = draft.phone.ifBlank { place.phone },
             infoLookedUp = false,
@@ -259,6 +263,7 @@ class VoucherEditViewModel(
                     draft = draft.withCompanyInfo(info)
                     val a = autoFilled
                     autoFilled = AutoFilled(
+                        category = if (before.category.isBlank()) draft.category else a.category,
                         website = if (before.website.isBlank()) draft.website else a.website,
                         phone = if (before.phone.isBlank()) draft.phone else a.phone,
                         openingHours = if (before.openingHours.isBlank()) draft.openingHours else a.openingHours,
@@ -276,6 +281,7 @@ class VoucherEditViewModel(
         infoStatus = InfoStatus.IDLE
         val a = autoFilled
         draft = draft.copy(
+            category = if (a.category.isNotBlank() && draft.category == a.category) "" else draft.category,
             website = if (a.website.isNotBlank() && draft.website == a.website) "" else draft.website,
             phone = if (a.phone.isNotBlank() && draft.phone == a.phone) "" else draft.phone,
             openingHours = if (a.openingHours.isNotBlank() && draft.openingHours == a.openingHours) "" else draft.openingHours,
@@ -478,9 +484,7 @@ class VoucherEditViewModel(
     }
 
     companion object {
-        val CATEGORY_SUGGESTIONS = listOf(
-            "Shopping", "Restaurant", "Wellness", "Erlebnis", "Reisen", "Kultur", "Sport", "Bücher", "Elektronik", "Tankstelle",
-        )
+        val CATEGORY_SUGGESTIONS = Category.suggestions.map { it.label }
         val OCCASION_SUGGESTIONS = listOf("Geburtstag", "Weihnachten", "Hochzeit", "Jubiläum", "Dankeschön", "Ostern")
     }
 }

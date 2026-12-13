@@ -50,7 +50,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.VectorGroup
+import androidx.compose.ui.graphics.vector.VectorPath
+import androidx.compose.ui.graphics.vector.toPath
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -64,10 +70,15 @@ import de.gutscheinwallet.AppContainer
 import de.gutscheinwallet.BuildConfig
 import de.gutscheinwallet.data.Voucher
 import de.gutscheinwallet.data.VoucherDirection
+import de.gutscheinwallet.domain.Category
 import de.gutscheinwallet.domain.Urgency
 import de.gutscheinwallet.domain.urgency
 import de.gutscheinwallet.ui.appViewModel
+import de.gutscheinwallet.ui.components.CategoryFilterRow
 import de.gutscheinwallet.ui.components.VoucherCard
+import de.gutscheinwallet.ui.components.categoryOptions
+import de.gutscheinwallet.ui.components.icon
+import de.gutscheinwallet.ui.components.withCategory
 import de.gutscheinwallet.ui.list.WalletViewModel
 import de.gutscheinwallet.ui.theme.GiftBlue
 import de.gutscheinwallet.ui.theme.Teal
@@ -113,14 +124,18 @@ fun VoucherMapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     var filter by rememberSaveable { mutableStateOf(MapFilter.ALL) }
     var selectedId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var categoryFilter by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val active = all.orEmpty().filter { it.isActive }.filter {
+    val ofDirection = all.orEmpty().filter { it.isActive }.filter {
         when (filter) {
             MapFilter.ALL -> true
             MapFilter.RECEIVED -> it.direction == VoucherDirection.RECEIVED
             MapFilter.GIFTED -> it.direction == VoucherDirection.GIFTED
         }
     }
+    val options = categoryOptions(ofDirection)
+    val category = categoryFilter?.takeIf { key -> options.any { it.key == key } }
+    val active = ofDirection.withCategory(category)
     val located = active.filter { it.hasLocation }
     val selected = located.firstOrNull { it.id == selectedId }
 
@@ -159,7 +174,7 @@ fun VoucherMapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
     }
     // Startansicht: alle Gutscheine mit Ort (sonst ganz Deutschland)
     var fitted by remember { mutableStateOf(false) }
-    LaunchedEffect(all, filter) {
+    LaunchedEffect(all, filter, category) {
         if (all == null) return@LaunchedEffect
         if (!fitted || located.isNotEmpty()) {
             map.fitTo(located)
@@ -181,6 +196,12 @@ fun VoucherMapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
                     FilterChip(selected = filter == f, onClick = { filter = f; selectedId = null }, label = { Text(f.label) })
                 }
             }
+            CategoryFilterRow(
+                options,
+                category,
+                onSelect = { categoryFilter = it; selectedId = null },
+                contentPadding = 16.dp,
+            )
             Text(
                 "${located.size} von ${active.size} aktiven Gutscheinen mit Ort",
                 style = MaterialTheme.typography.labelMedium,
@@ -210,7 +231,6 @@ fun VoucherMapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
                 if (selected != null) {
                     VoucherCard(
                         voucher = selected,
-                        photoDir = container.photos.dir,
                         today = today,
                         onClick = { onOpen(selected.id) },
                         modifier = Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = 28.dp),
@@ -314,7 +334,7 @@ private class MapController(context: Context) {
 
     private val markers = FolderOverlay()
     private var myLocation: MyLocationNewOverlay? = null
-    private val pinCache = HashMap<Pair<Int, Boolean>, BitmapDrawable>()
+    private val pinCache = HashMap<Triple<Int, Boolean, Category>, BitmapDrawable>()
 
     init {
         // Tipp auf freie Kartenfläche schließt die Gutschein-Karte unten (liegt unter den Pins)
@@ -339,7 +359,7 @@ private class MapController(context: Context) {
             val marker = Marker(view).apply {
                 position = GeoPoint(v.latitude!!, v.longitude!!)
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                icon = pin(color, large = v.id == selectedId)
+                icon = pin(color, large = v.id == selectedId, category = Category.forVoucher(v))
                 title = v.displayTitle
                 setInfoWindow(null)
                 setOnMarkerClickListener { _, _ -> onSelect(v.id); true }
@@ -415,15 +435,16 @@ private class MapController(context: Context) {
         view.onDetach()
     }
 
-    private fun pin(color: Int, large: Boolean): BitmapDrawable = pinCache.getOrPut(color to large) {
-        BitmapDrawable(view.resources, drawPin(view.context, color, large))
-    }
+    private fun pin(color: Int, large: Boolean, category: Category): BitmapDrawable =
+        pinCache.getOrPut(Triple(color, large, category)) {
+            BitmapDrawable(view.resources, drawPin(view.context, color, large, category.icon))
+        }
 }
 
-/** Tropfenförmiger Kartenpin mit weißem Rand und weißem Punkt. */
-private fun drawPin(context: Context, color: Int, large: Boolean): Bitmap {
+/** Tropfenförmiger Kartenpin mit weißem Rand und dem weißen Kategorie-Piktogramm. */
+private fun drawPin(context: Context, color: Int, large: Boolean, icon: ImageVector): Bitmap {
     val density = context.resources.displayMetrics.density
-    val w = ((if (large) 40 else 30) * density).roundToInt()
+    val w = ((if (large) 44 else 34) * density).roundToInt()
     val h = (w * 1.4f).roundToInt()
     val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = android.graphics.Canvas(bitmap)
@@ -452,8 +473,31 @@ private fun drawPin(context: Context, color: Int, large: Boolean): Bitmap {
     paint.color = android.graphics.Color.WHITE
     canvas.drawPath(path, paint)
     paint.style = Paint.Style.FILL
-    canvas.drawCircle(cx, cy, r * 0.38f, paint)
+    drawVectorIcon(canvas, icon, cx, cy, size = r * 1.3f, paint)
     return bitmap
+}
+
+/** Zeichnet ein Compose-[ImageVector] (Material-Symbol, 24×24) mittig in ein klassisches Canvas. */
+private fun drawVectorIcon(canvas: android.graphics.Canvas, icon: ImageVector, cx: Float, cy: Float, size: Float, paint: Paint) {
+    val scale = size / icon.viewportWidth
+    canvas.save()
+    canvas.translate(cx - icon.viewportWidth * scale / 2, cy - icon.viewportHeight * scale / 2)
+    canvas.scale(scale, scale)
+    fun draw(group: VectorGroup) {
+        group.forEach { node ->
+            when (node) {
+                is VectorGroup -> draw(node)
+                is VectorPath -> {
+                    val path = node.pathData.toPath().asAndroidPath()
+                    path.fillType = if (node.pathFillType == PathFillType.EvenOdd) android.graphics.Path.FillType.EVEN_ODD
+                    else android.graphics.Path.FillType.WINDING
+                    canvas.drawPath(path, paint)
+                }
+            }
+        }
+    }
+    draw(icon.root)
+    canvas.restore()
 }
 
 private fun hasLocationPermission(context: Context): Boolean = LOCATION_PERMISSIONS.any {

@@ -27,6 +27,13 @@ class CompanyInfoMergeTest {
     }
 
     @Test
+    fun fillsCategoryOnlyWhenEmpty() {
+        val withCategory = info.copy(category = "Bücher")
+        assertEquals("Bücher", Voucher(issuer = "Thalia").withCompanyInfo(withCategory).category)
+        assertEquals("Geschenke", Voucher(issuer = "Thalia", category = "Geschenke").withCompanyInfo(withCategory).category)
+    }
+
+    @Test
     fun keepsOwnDescriptionAndSource() {
         val v = Voucher(issuer = "Thalia", companyInfo = "Eigene Notiz", infoSource = "manuell").withCompanyInfo(info)
         assertEquals("Eigene Notiz", v.companyInfo)
@@ -39,6 +46,7 @@ class CompanyInfoMergeTest {
         assertFalse(Voucher(issuer = "").needsInfoLookup)
         assertFalse(Voucher(issuer = "Oma", type = VoucherType.PERSONAL).needsInfoLookup)
         assertFalse(Voucher(issuer = "Thalia", infoLookedUp = true).needsInfoLookup)
-        assertFalse(Voucher(issuer = "Thalia", website = "x.de", companyInfo = "y").needsInfoLookup)
+        assertFalse(Voucher(issuer = "Thalia", website = "x.de", companyInfo = "y", category = "Bücher").needsInfoLookup)
+        assertTrue(Voucher(issuer = "Thalia", website = "x.de", companyInfo = "y").needsInfoLookup)
     }
 }

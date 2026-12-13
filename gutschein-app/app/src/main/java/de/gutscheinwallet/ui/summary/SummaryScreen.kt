@@ -18,6 +18,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -31,7 +34,10 @@ import de.gutscheinwallet.ui.appViewModel
 import de.gutscheinwallet.ui.components.EmptyState
 import de.gutscheinwallet.ui.components.SectionHeader
 import de.gutscheinwallet.ui.components.StatTile
+import de.gutscheinwallet.ui.components.CategoryFilterRow
 import de.gutscheinwallet.ui.components.VoucherCard
+import de.gutscheinwallet.ui.components.categoryOptions
+import de.gutscheinwallet.ui.components.withCategory
 import de.gutscheinwallet.ui.components.color
 import de.gutscheinwallet.ui.list.WalletViewModel
 import de.gutscheinwallet.ui.theme.Warning
@@ -54,7 +60,11 @@ fun SummaryScreen(container: AppContainer, onOpen: (Long) -> Unit) {
     val vm = appViewModel { WalletViewModel(container.repository) }
     val all by vm.vouchers.collectAsStateWithLifecycle()
     val today = remember { LocalDate.now() }
-    val active = all.orEmpty().filter { it.isActive }
+    var categoryFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    val allActive = all.orEmpty().filter { it.isActive }
+    val options = categoryOptions(allActive)
+    val category = categoryFilter?.takeIf { key -> options.any { it.key == key } }
+    val active = allActive.withCategory(category)
     val received = active.filter { it.direction == VoucherDirection.RECEIVED }
     val gifted = active.filter { it.direction == VoucherDirection.GIFTED }
     val urgentCount = active.count { it.urgency(today) in setOf(Urgency.CRITICAL, Urgency.EXPIRED) }
@@ -74,6 +84,9 @@ fun SummaryScreen(container: AppContainer, onOpen: (Long) -> Unit) {
                         accent = if (urgentCount > 0) Warning else MaterialTheme.colorScheme.primary)
                 }
             }
+            item {
+                CategoryFilterRow(options, category, onSelect = { categoryFilter = it })
+            }
             if (all != null && active.isEmpty()) {
                 item {
                     EmptyState(Icons.Outlined.CalendarMonth, "Alles erledigt", "Keine aktiven Gutscheine – nichts verfällt.")
@@ -85,7 +98,7 @@ fun SummaryScreen(container: AppContainer, onOpen: (Long) -> Unit) {
                 if (list.isNotEmpty()) {
                     item(key = "h-$urgency") { SectionHeader("$title (${list.size})", dotColor = urgency.color()) }
                     items(list, key = { it.id }) { v ->
-                        VoucherCard(v, container.photos.dir, today, onClick = { onOpen(v.id) })
+                        VoucherCard(v, today, onClick = { onOpen(v.id) })
                     }
                 }
             }

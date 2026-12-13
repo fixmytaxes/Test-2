@@ -7,9 +7,9 @@ Fristen und Verjährung nicht verpassen. Alles bleibt auf dem eigenen Handy.
 | --- | --- | --- | --- |
 | ![](docs/screenshots/wallet.png) | ![](docs/screenshots/detail-qr.png) | ![](docs/screenshots/erfassen.png) | ![](docs/screenshots/karte.png) |
 
-| Zuschneiden | Infos zum Händler | Monatsübersicht | Dunkel |
+| Kategorie-Filter | Zuschneiden | Infos zum Händler | Dunkel |
 | --- | --- | --- | --- |
-| ![](docs/screenshots/zuschneiden.png) | ![](docs/screenshots/haendler-infos.png) | ![](docs/screenshots/monatsuebersicht.png) | ![](docs/screenshots/dunkel.png) |
+| ![](docs/screenshots/kategorie-filter.png) | ![](docs/screenshots/zuschneiden.png) | ![](docs/screenshots/haendler-infos.png) | ![](docs/screenshots/dunkel.png) |
 
 ## Funktionen
 
@@ -18,10 +18,13 @@ Fristen und Verjährung nicht verpassen. Alles bleibt auf dem eigenen Handy.
 - Arten: Wertgutschein, Leistung/Erlebnis, persönlicher Gutschein (z. B. „1× Kochen“ – ein Versprechen, das man selbst noch einlösen muss).
 - Guthaben gesamt, Anzahl aktiv, Anzahl „≤ 30 Tage“. Suche, Sortierung (Frist, Wert, Name, neueste), Archiv für eingelöste Gutscheine.
 - Teileinlösung: Restwert anpassen. Bei 0 € gilt der Gutschein als eingelöst.
+- **Piktogramme je Kategorie**: Jeder Gutschein zeigt ein schlichtes Symbol seiner Kategorie (Buch für Bücher, Besteck für Restaurant, Blatt für Wellness …). Dieselbe Kategorie hat überall dasselbe Piktogramm – in der Liste, der Übersicht, auf der Karte und in den Filtern. Eigene Kategorien werden über Stichwörter zugeordnet („Buchhandlung“ → Buch, „Therme“ → Wellness), unbekannte bekommen ein Etikett. Ohne Kategorie richtet sich das Symbol nach der Art des Gutscheins.
+- **Nach Kategorie filtern**: Wallet, Übersicht und Karte haben eine Filterleiste mit allen vorhandenen Kategorien samt Anzahl.
 
 **Erfassen**
 - **Händler / Geschäft ist Pflichtfeld** (außer bei persönlichen Gutscheinen) und zugleich die Suche: „Thalia Köln“ tippen, Vorschlag wählen – Name, Adresse und Kartenposition werden in einem Schritt übernommen. Keine Doppeleingabe.
-- Weitere Felder: Bezeichnung (optional, sonst wird der Händler angezeigt), Kategorie, Person (von wem/für wen), Anlass, Code, PIN, Notizen. Für häufige Werte gibt es Schnellauswahl-Chips.
+- Die **Kategorie** wird beim Händlervorschlag meist automatisch erkannt (Buchhandlung → Bücher, Restaurant → Restaurant); sonst per Schnellauswahl mit Piktogrammen oder frei eintippen.
+- Weitere Felder: Bezeichnung (optional, sonst wird der Händler angezeigt), Person (von wem/für wen), Anlass, Code, PIN, Notizen. Für häufige Werte gibt es Schnellauswahl-Chips.
 - **Foto** von Vorder- und Rückseite mit der Handykamera oder aus der Galerie. Danach öffnet sich das **Zuschneiden**: Ecken/Kanten ziehen, Rahmen verschieben, um 90° drehen – oder „Ohne Zuschneiden“. Gespeicherte Fotos lassen sich später erneut zuschneiden.
 - Das ungeschnittene Original wird in voller Auflösung nach **QR- und Strichcodes** durchsucht (QR, EAN, Code 128, PDF417, Aztec, Data Matrix …). Ein gefundener Code wird übernommen.
 - Alternativ **„Code live scannen“** (Google-Code-Scanner) oder Code manuell hinterlegen.
@@ -50,7 +53,7 @@ Fristen und Verjährung nicht verpassen. Alles bleibt auf dem eigenen Handy.
 
 **Karte**
 - Interaktive **OpenStreetMap**-Karte (kein Konto, kein API-Schlüssel nötig): mit zwei Fingern zoomen, verschieben, Doppeltipp zum Hineinzoomen, Zoom-Tasten.
-- Alle aktiven Gutscheine mit Ort als Pins: grün = erhalten, blau = verschenkt, orange = Frist ≤ 30 Tage. Filter: Alle / Erhalten / Verschenkt.
+- Alle aktiven Gutscheine mit Ort als Pins mit Kategorie-Piktogramm: grün = erhalten, blau = verschenkt, orange = Frist ≤ 30 Tage. Filter: Alle / Erhalten / Verschenkt und nach Kategorie.
 - Tippen auf einen Pin zeigt den Gutschein unten als Karte, ein weiterer Tipp öffnet ihn.
 - **Mein Standort**: blauer Punkt mit Richtung (nach Standortfreigabe), Knopf zum Hinzoomen. „Alle zeigen“ zoomt wieder auf alle Gutscheine.
 
@@ -70,7 +73,7 @@ Fristen und Verjährung nicht verpassen. Alles bleibt auf dem eigenen Handy.
 
 Karte, Händlersuche und Recherche funktionieren ohne weitere Einrichtung.
 
-**Update von 0.1:** Einfach über die alte Version installieren – die Gutscheine bleiben erhalten (die Datenbank wird automatisch erweitert).
+**Update von 0.1/0.2:** Einfach über die alte Version installieren – die Gutscheine bleiben erhalten (die Datenbank wird automatisch erweitert).
 
 **Updates:** Android installiert ein Update nur, wenn es mit demselben Schlüssel signiert ist. Diese APK wurde mit einem Entwicklungsschlüssel gebaut. Bevor eine Version mit anderem Schlüssel installiert wird: Sicherung anlegen, App deinstallieren, neue Version installieren, Sicherung wiederherstellen.
 
@@ -103,6 +106,7 @@ Eigener Signaturschlüssel (empfohlen, damit Updates immer passen): `keystore/re
 | Bereich | Inhalt |
 | --- | --- |
 | `data/` | `Voucher` (Room-Entity), DAO, Datenbank, Repository, Einstellungen (DataStore), Foto-Ablage, ZIP-Sicherung |
+| `domain/Categories.kt` | Kategorien, Stichwort-Zuordnung, Erkennung aus OpenStreetMap/Google (mit Unit-Tests); Piktogramme in `ui/components/CategoryStyle.kt` |
 | `domain/Deadlines.kt` | Verjährungsberechnung, relevante Frist, Dringlichkeit, Logik der Erinnerungsstufen (mit Unit-Tests) |
 | `reminders/` | Benachrichtigungskanäle, tägliche Prüfung per WorkManager (Fristen + Monatsübersicht) |
 | `scan/` | QR-/Strichcode-Erkennung aus Fotos (ML Kit), Live-Scanner, Code-Erzeugung zum Vorzeigen (ZXing) |

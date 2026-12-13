@@ -102,13 +102,26 @@ class ScreenshotTest {
         )
         container.repository.save(
             Voucher(
-                title = "Kino-Gutschein", issuer = "Cinedom", valueCents = 1500, expiryDate = today.minusDays(12),
+                title = "Kino-Gutschein", issuer = "Cinedom", category = "Kino", valueCents = 1500, expiryDate = today.minusDays(12),
                 limitationAuto = false, person = "Max",
             ),
         )
         container.repository.save(
-            Voucher(title = "IKEA-Gutschein", issuer = "IKEA", valueCents = 3000, status = VoucherStatus.REDEEMED,
+            Voucher(title = "IKEA-Gutschein", issuer = "IKEA", category = "Wohnen", valueCents = 3000, status = VoucherStatus.REDEEMED,
                 redeemedDate = today.minusDays(40), issueDate = LocalDate.of(2025, 5, 1)),
+        )
+        container.repository.save(
+            Voucher(
+                title = "Abendessen für zwei", issuer = "Nobelhart & Schmutzig", category = "Restaurant", valueCents = 15000,
+                person = "Team", occasion = "Dankeschön", issueDate = today.minusMonths(4),
+                address = "Friedrichstraße 218, 10969 Berlin", latitude = 52.5045, longitude = 13.3907, infoLookedUp = true,
+            ),
+        )
+        container.repository.save(
+            Voucher(
+                title = "Tankgutschein", issuer = "Aral", category = "Tankstelle", valueCents = 5000, remainingCents = 2000,
+                issueDate = today.minusMonths(7), infoLookedUp = true,
+            ),
         )
         ids["kochen"] = container.repository.save(
             Voucher(
@@ -120,6 +133,7 @@ class ScreenshotTest {
         container.repository.save(
             Voucher(
                 direction = VoucherDirection.GIFTED, type = VoucherType.SERVICE, title = "Konzertgutschein", issuer = "Elbphilharmonie",
+                category = "Konzert",
                 person = "Papa", occasion = "Geburtstag", valueCents = 12000, issueDate = today.minusMonths(2),
                 expiryDate = today.plusDays(64), address = "Platz der Deutschen Einheit 4, 20457 Hamburg",
                 latitude = 53.5413, longitude = 9.9841, infoLookedUp = true,
@@ -186,8 +200,11 @@ class ScreenshotTest {
 
         compose.onNodeWithText("Karte").performClick()
         waitForText("Gutschein-Karte")
-        waitForText("von 6 aktiven")
+        waitForText("von 8 aktiven")
         shot("04_karte")
+        compose.onNodeWithText("Wellness", substring = true).performScrollTo().performClick()
+        waitForText("1 von 1 aktiven")
+        shot("04b_karte_kategorie")
 
         compose.onNodeWithText("Einstellungen").performClick()
         waitForText("Fristerinnerungen")
@@ -242,6 +259,8 @@ class ScreenshotTest {
         }
         waitForText("QR-Code hinterlegt")
         shot("10_bearbeiten")
+        compose.onNodeWithText("Piktogramm:", substring = true).performScrollTo()
+        shot("10a_bearbeiten_kategorie")
         compose.onNodeWithText("Website & Infos online suchen").performScrollTo()
         shot("10b_bearbeiten_haendlerinfos")
     }
@@ -298,6 +317,17 @@ class ScreenshotTest {
         compose.waitForIdle()
         val rect = checkNotNull(applied) { "Übernehmen hat keinen Zuschnitt geliefert" }
         org.junit.Assert.assertTrue("Zuschnitt erwartet, war $rect", rect.left > 0.05f && rect.top > 0.08f && rect.right < 0.95f && rect.bottom < 0.92f)
+    }
+
+    @Test
+    fun walletCategoryFilter() {
+        val c = container()
+        seed(c)
+        compose.setContent { GutscheinTheme { WalletScreen(c, {}, {}) } }
+        waitForText("Buchgutschein")
+        compose.onNodeWithText("Restaurant", substring = true).performScrollTo().performClick()
+        waitForText("Abendessen für zwei")
+        shot("14_wallet_kategorie")
     }
 
     @Test

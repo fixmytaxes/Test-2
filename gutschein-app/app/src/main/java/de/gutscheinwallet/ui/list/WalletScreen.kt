@@ -55,7 +55,10 @@ import de.gutscheinwallet.domain.urgency
 import de.gutscheinwallet.ui.appViewModel
 import de.gutscheinwallet.ui.components.EmptyState
 import de.gutscheinwallet.ui.components.StatTile
+import de.gutscheinwallet.ui.components.CategoryFilterRow
 import de.gutscheinwallet.ui.components.VoucherCard
+import de.gutscheinwallet.ui.components.categoryOptions
+import de.gutscheinwallet.ui.components.withCategory
 import de.gutscheinwallet.ui.theme.Warning
 import de.gutscheinwallet.util.formatEuro
 import kotlinx.coroutines.flow.SharingStarted
@@ -92,12 +95,17 @@ fun WalletScreen(
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var sortMenu by remember { mutableStateOf(false) }
+    var categoryFilter by rememberSaveable { mutableStateOf<String?>(null) }
 
     val vouchers = all.orEmpty()
     val ofTab = vouchers.filter { it.direction == tab }
-    val active = ofTab.filter { it.isActive }
+    val options = categoryOptions(ofTab.filter { it.isActive != showRedeemed })
+    // Kategorie aus anderem Reiter/Archiv, die es hier nicht gibt -> wie „Alle“
+    val category = categoryFilter?.takeIf { key -> options.any { it.key == key } }
+    val active = ofTab.filter { it.isActive }.withCategory(category)
     val shown = ofTab
         .filter { it.isActive != showRedeemed }
+        .withCategory(category)
         .filter { v ->
             query.isBlank() || listOf(v.title, v.issuer, v.person, v.category, v.occasion, v.notes, v.address, v.code)
                 .any { it.contains(query.trim(), ignoreCase = true) }
@@ -198,10 +206,14 @@ fun WalletScreen(
                     Text(sort.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            item {
+                CategoryFilterRow(options, category, onSelect = { categoryFilter = it })
+            }
             if (all != null && shown.isEmpty()) {
                 item {
                     when {
                         query.isNotBlank() -> EmptyState(Icons.Outlined.Search, "Nichts gefunden", "Kein Gutschein passt zu „$query“.")
+                        category != null -> EmptyState(Icons.Outlined.Search, "Nichts in dieser Kategorie", "Tippe auf „Alle Kategorien“.")
                         showRedeemed -> EmptyState(Icons.Outlined.Redeem, "Noch nichts eingelöst", "Eingelöste Gutscheine landen hier im Archiv.")
                         tab == VoucherDirection.RECEIVED -> EmptyState(
                             Icons.Outlined.Wallet, "Dein Wallet ist leer",
@@ -215,7 +227,7 @@ fun WalletScreen(
                 }
             }
             items(shown, key = { it.id }) { voucher ->
-                VoucherCard(voucher, container.photos.dir, today, onClick = { onOpen(voucher.id) })
+                VoucherCard(voucher, today, onClick = { onOpen(voucher.id) })
             }
             item { Spacer(Modifier.height(8.dp)) }
         }

@@ -1,5 +1,6 @@
 package de.gutscheinwallet.info
 
+import de.gutscheinwallet.domain.Category
 import de.gutscheinwallet.net.Http
 
 /** Ergebnis der Online-Recherche zu einem Händler. */
@@ -10,8 +11,10 @@ data class CompanyInfo(
     val description: String = "",
     val source: String = "",
     val sourceUrl: String = "",
+    val category: String = "",
 ) {
-    val isEmpty: Boolean get() = website.isBlank() && phone.isBlank() && openingHours.isBlank() && description.isBlank()
+    val isEmpty: Boolean
+        get() = website.isBlank() && phone.isBlank() && openingHours.isBlank() && description.isBlank() && category.isBlank()
 }
 
 /**
@@ -82,6 +85,10 @@ class CompanyInfoLookup {
             website = osm?.website.orEmpty().ifBlank { entity?.website.orEmpty() },
             phone = osm?.phone.orEmpty(),
             openingHours = formatOpeningHours(osm?.openingHours.orEmpty()),
+            // Art des Geschäfts laut OSM, sonst aus der Wikidata-Beschreibung („Buchhandelskette“ → Bücher)
+            category = osm?.let { Category.fromOsm(it.osmKey, it.osmValue) }.orEmpty().ifBlank {
+                entity?.description?.let { Category.of(it) }?.takeIf { it != Category.OTHER }?.label.orEmpty()
+            },
             description = description,
             source = sources.joinToString(", "),
             sourceUrl = summary?.url?.takeIf { it.isNotBlank() }

@@ -101,7 +101,7 @@ import de.gutscheinwallet.scan.BarcodeTools.isTwoDimensional
 import de.gutscheinwallet.ui.appViewModel
 import de.gutscheinwallet.ui.components.DeadlineChip
 import de.gutscheinwallet.ui.components.Pill
-import de.gutscheinwallet.ui.components.icon
+import de.gutscheinwallet.ui.components.VoucherBadge
 import de.gutscheinwallet.ui.components.color
 import de.gutscheinwallet.domain.urgency
 import de.gutscheinwallet.util.centsToInput
@@ -304,10 +304,10 @@ private fun HeaderCard(v: Voucher, today: LocalDate) {
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(v.type.icon(), contentDescription = null)
-                Spacer(Modifier.width(8.dp))
+                VoucherBadge(v, size = 36.dp)
+                Spacer(Modifier.width(10.dp))
                 Text(
-                    "${v.type.label} · ${v.direction.label}",
+                    listOf(v.category.trim(), v.type.label, v.direction.label).filter { it.isNotBlank() }.joinToString(" · "),
                     style = MaterialTheme.typography.labelLarge,
                 )
             }

@@ -92,7 +92,11 @@ import de.gutscheinwallet.AppContainer
 import de.gutscheinwallet.data.CodeFormat
 import de.gutscheinwallet.data.VoucherDirection
 import de.gutscheinwallet.data.VoucherType
+import de.gutscheinwallet.domain.Category
 import de.gutscheinwallet.places.AddressSuggestion
+import de.gutscheinwallet.ui.components.CategoryBadge
+import de.gutscheinwallet.ui.components.color
+import de.gutscheinwallet.ui.components.icon
 import de.gutscheinwallet.ui.appViewModel
 import de.gutscheinwallet.ui.crop.CropScreen
 import de.gutscheinwallet.util.formatDe
@@ -250,11 +254,28 @@ fun VoucherEditScreen(
                     else "z. B. Einmal Rasenmähen, Kochabend",
                     isError = vm.showErrors && vm.titleMissing,
                 )
-                Field("Kategorie", d.category, { v -> vm.update { it.copy(category = v) } })
+                val pictogram = Category.forVoucher(d)
+                OutlinedTextField(
+                    value = d.category,
+                    onValueChange = { v -> vm.update { it.copy(category = v) } },
+                    label = { Text("Kategorie") },
+                    placeholder = { Text("z. B. Restaurant, Wellness") },
+                    leadingIcon = { CategoryBadge(pictogram, size = 32.dp) },
+                    supportingText = {
+                        Text(
+                            if (d.category.isBlank()) "Wird beim Händlervorschlag oft automatisch erkannt."
+                            else "Piktogramm: ${pictogram.label} – gilt für alle Gutscheine dieser Kategorie.",
+                        )
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 val categories by vm.categories.collectAsState()
-                ChipRow((categories + VoucherEditViewModel.CATEGORY_SUGGESTIONS).distinct(), selected = d.category) { c ->
-                    vm.update { it.copy(category = if (it.category == c) "" else c) }
-                }
+                CategoryChipRow(
+                    (categories + VoucherEditViewModel.CATEGORY_SUGGESTIONS).distinctBy { it.trim().lowercase() },
+                    selected = d.category,
+                ) { c -> vm.update { it.copy(category = if (it.category.trim().equals(c, ignoreCase = true)) "" else c) } }
             }
 
             // ---------- Wer ----------
@@ -484,6 +505,24 @@ private fun Field(
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, capitalization = capitalization),
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+@Composable
+private fun CategoryChipRow(options: List<String>, selected: String, onSelect: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        options.forEach { option ->
+            val category = Category.of(option) ?: Category.OTHER
+            FilterChip(
+                selected = option.equals(selected.trim(), ignoreCase = true),
+                onClick = { onSelect(option) },
+                label = { Text(option) },
+                leadingIcon = { Icon(category.icon, contentDescription = null, tint = category.color(), modifier = Modifier.size(18.dp)) },
+            )
+        }
+    }
 }
 
 @Composable

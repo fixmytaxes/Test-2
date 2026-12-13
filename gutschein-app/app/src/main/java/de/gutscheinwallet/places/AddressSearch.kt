@@ -14,6 +14,7 @@ import com.google.android.libraries.places.api.net.FetchPlaceRequest
 import com.google.android.libraries.places.api.net.FindAutocompletePredictionsRequest
 import com.google.android.libraries.places.api.net.PlacesClient
 import de.gutscheinwallet.BuildConfig
+import de.gutscheinwallet.domain.Category
 import de.gutscheinwallet.info.parsePhoton
 import de.gutscheinwallet.net.Http
 import de.gutscheinwallet.util.GERMAN
@@ -29,6 +30,8 @@ data class AddressSuggestion(
     val isBusiness: Boolean,
     /** Bei OpenStreetMap-Vorschlägen sind Ort und Koordinaten sofort bekannt. */
     val resolved: ResolvedPlace? = null,
+    /** Vermutete Kategorie (z. B. „Bücher“ für eine Buchhandlung). */
+    val category: String = "",
 )
 
 data class ResolvedPlace(
@@ -40,6 +43,7 @@ data class ResolvedPlace(
     val website: String = "",
     val phone: String = "",
     val osmRef: String = "",
+    val category: String = "",
 )
 
 /**
@@ -91,6 +95,7 @@ class AddressSearch(private val context: Context) {
                 latitude = location.latitude,
                 longitude = location.longitude,
                 isBusiness = suggestion.isBusiness,
+                category = suggestion.category,
                 website = place.websiteUri?.toString() ?: "",
                 phone = place.nationalPhoneNumber ?: "",
             )
@@ -111,6 +116,7 @@ class AddressSearch(private val context: Context) {
                 primary = p.getPrimaryText(null).toString(),
                 secondary = p.getSecondaryText(null).toString(),
                 isBusiness = "ESTABLISHMENT" in types || "POINT_OF_INTEREST" in types,
+                category = Category.fromGoogleTypes(p.types),
             )
         }
     }
@@ -139,6 +145,7 @@ class AddressSearch(private val context: Context) {
                         longitude = hit.longitude,
                         isBusiness = hit.isBusiness,
                         osmRef = hit.osmRef,
+                        category = if (hit.isBusiness) Category.fromOsm(hit.osmKey, hit.osmValue) else "",
                     ),
                 )
             }
