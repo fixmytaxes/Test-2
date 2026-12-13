@@ -18,14 +18,24 @@ import de.gutscheinwallet.data.needsInfoLookup
 import de.gutscheinwallet.data.withCompanyInfo
 import de.gutscheinwallet.data.withComputedLimitation
 import de.gutscheinwallet.domain.Category
+import de.gutscheinwallet.domain.DuplicateMatch
+import de.gutscheinwallet.domain.VoucherTextHints
+import de.gutscheinwallet.domain.VoucherTextParser
+import de.gutscheinwallet.domain.categoryKeyOf
+import de.gutscheinwallet.domain.findDuplicate
+import de.gutscheinwallet.domain.normalizeCode
 import de.gutscheinwallet.info.CompanyInfoLookup
 import de.gutscheinwallet.places.AddressSuggestion
 import de.gutscheinwallet.places.ResolvedPlace
 import de.gutscheinwallet.scan.BarcodeTools
 import de.gutscheinwallet.scan.ScanResult
 import de.gutscheinwallet.scan.ScannedCode
+import de.gutscheinwallet.scan.TextTools
+import de.gutscheinwallet.share.SharedContent
 import de.gutscheinwallet.ui.crop.CropRect
 import de.gutscheinwallet.util.centsToInput
+import de.gutscheinwallet.util.formatDe
+import de.gutscheinwallet.util.formatEuro
 import de.gutscheinwallet.util.parseEuroToCents
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
@@ -51,6 +61,23 @@ data class CropRequest(
 
 enum class InfoStatus { IDLE, SEARCHING, FOUND, NOTHING, OFFLINE }
 
+/** Felder, die aus erkanntem Text übernommen werden können. */
+enum class OcrField(val label: String) {
+    MERCHANT("Händler"),
+    AMOUNT("Wert"),
+    CODE("Gutscheincode"),
+    PIN("PIN"),
+    EXPIRY("Gültig bis"),
+    ISSUE("Kauf-/Ausstellungsdatum"),
+    WEBSITE("Website"),
+    NOTES("Text in die Notizen"),
+}
+
+data class OcrItem(val field: OcrField, val value: String, val checked: Boolean)
+
+/** Vorschlag aus der Texterkennung – der Nutzer wählt, was übernommen wird. */
+data class OcrProposal(val source: String, val items: List<OcrItem>)
+
 private data class AutoFilled(
     val category: String = "",
     val website: String = "",
@@ -63,6 +90,7 @@ class VoucherEditViewModel(
     private val container: AppContainer,
     private val id: Long,
     initialDirection: VoucherDirection,
+    fromShare: Boolean = false,
 ) : ViewModel() {
 
     var draft by mutableStateOf(Voucher(direction = initialDirection, issueDate = LocalDate.now()))
@@ -90,6 +118,14 @@ class VoucherEditViewModel(
     var codeChoices by mutableStateOf<List<ScannedCode>>(emptyList())
     var cropRequest by mutableStateOf<CropRequest?>(null)
         private set
+    /** Erkannte Angaben aus Foto/PDF/geteiltem Text zum Bestätigen. */
+    var ocrProposal by mutableStateOf<OcrProposal?>(null)
+        private set
+    /** Beim Speichern gefundener, sehr ähnlicher Gutschein. */
+    var duplicateWarning by mutableStateOf<DuplicateMatch?>(null)
+        private set
+    var readingText by mutableStateOf(false)
+        private set
     var loaded by mutableStateOf(id == 0L)
         private set
     /** Pflichtfeld-Fehler erst nach dem ersten Speicherversuch anzeigen. */
@@ -109,6 +145,13 @@ class VoucherEditViewModel(
     private var infoJob: Job? = null
     /** QR-Suche im Original läuft parallel, während zugeschnitten wird. */
     private var pendingScan: Deferred<ScanResult>? = null
+    /** Texterkennung im Original, ebenfalls parallel zum Zuschneiden. */
+    private var pendingText: Deferred<String?>? = null
+    /** Mitgeteilter Text (z. B. E-Mail-Betreff), wird mit dem Fototext ausgewertet. */
+    private var sharedText: String = ""
+    private var ocrSource: String = "Foto"
+    private var ocrHints = VoucherTextHints()
+    private var ocrFullText = ""
     /** Zuletzt automatisch übernommene Werte – werden bei Händlerwechsel wieder entfernt. */
     private var autoFilled = AutoFilled()
 
@@ -123,6 +166,22 @@ class VoucherEditViewModel(
                 }
                 loaded = true
             }
+        }
+        if (fromShare) container.takePendingShare()?.let(::handleShare)
+    }
+
+    // ---------- Geteilter Inhalt ----------
+
+    private fun handleShare(content: SharedContent) {
+        content.problem?.let { message = it }
+        sharedText = content.text
+        val image = content.image
+        if (image != null) {
+            ocrSource = if (content.fromPdf) "PDF" else "geteiltem Bild"
+            startCrop(container.appContext, image, PhotoSide.FRONT, scan = true)
+        } else if (content.text.isNotBlank()) {
+            ocrSource = "geteiltem Text"
+            proposeFromText(content.text, notesPreselected = true)
         }
     }
 
@@ -339,6 +398,8 @@ class VoucherEditViewModel(
         pendingScan = if (scan && (draft.barcodeValue == null || side == PhotoSide.FRONT)) {
             viewModelScope.async { BarcodeTools.scanImage(context, temp) }
         } else null
+        pendingText?.cancel()
+        pendingText = if (scan) viewModelScope.async { TextTools.recognize(context, temp) } else null
         cropRequest = CropRequest(temp, side, replaces = replaces)
         viewModelScope.launch {
             val preview = container.photos.loadPreview(temp, 0)
@@ -365,13 +426,20 @@ class VoucherEditViewModel(
         val request = cropRequest ?: return
         viewModelScope.launch {
             busy = true
-            // Scan muss fertig sein, bevor die temporäre Datei verarbeitet und gelöscht wird
+            // Scan und Texterkennung müssen fertig sein, bevor die temporäre Datei verarbeitet und gelöscht wird
             val scanResult = pendingScan?.let { runCatching { it.await() }.getOrNull() }
             pendingScan = null
+            readingText = pendingText != null
+            val text = pendingText?.let { runCatching { it.await() }.getOrNull() }
+            pendingText = null
+            readingText = false
             val name = container.photos.persist(request.temp, crop, request.quarterTurns)
             busy = false
             cropRequest = null
-            scanResult?.let { handleScan(it, fromPhoto = true) }
+            val combined = listOfNotNull(text, sharedText.takeIf { it.isNotBlank() }).joinToString("\n")
+            sharedText = ""
+            val foundCodeInText = combined.isNotBlank() && proposeFromText(combined, notesPreselected = false)
+            scanResult?.let { handleScan(it, fromPhoto = true, quiet = foundCodeInText) }
             if (name == null) {
                 message = "Foto konnte nicht gespeichert werden."
                 return@launch
@@ -389,6 +457,8 @@ class VoucherEditViewModel(
     fun discardCrop() {
         pendingScan?.cancel()
         pendingScan = null
+        pendingText?.cancel()
+        pendingText = null
         cropRequest?.temp?.delete()
         cropRequest = null
     }
@@ -397,10 +467,10 @@ class VoucherEditViewModel(
         viewModelScope.launch { handleScan(BarcodeTools.scanLive(context), fromPhoto = false) }
     }
 
-    private fun handleScan(result: ScanResult, fromPhoto: Boolean) {
+    private fun handleScan(result: ScanResult, fromPhoto: Boolean, quiet: Boolean = false) {
         when (result) {
             is ScanResult.Found -> if (result.codes.size == 1) applyCode(result.codes.first()) else codeChoices = result.codes
-            ScanResult.NothingFound -> if (fromPhoto && draft.barcodeValue == null) {
+            ScanResult.NothingFound -> if (fromPhoto && draft.barcodeValue == null && !quiet) {
                 message = "Kein QR-/Strichcode im Foto erkannt. Tipp: „Code live scannen“ oder Code manuell eintragen."
             }
             is ScanResult.Failed -> message = result.message
@@ -415,6 +485,119 @@ class VoucherEditViewModel(
             code = draft.code.ifBlank { if (code.value.length <= 40 && !code.value.contains("://")) code.value else "" },
         )
         message = "${code.format.label} übernommen."
+        checkDuplicateHint()
+    }
+
+    // ---------- Texterkennung ----------
+
+    /**
+     * Wertet erkannten/geteilten Text aus und schlägt Felder zur Übernahme vor.
+     * Vorausgewählt sind nur Felder, die noch leer sind. Rückgabe: Code gefunden.
+     */
+    private fun proposeFromText(text: String, notesPreselected: Boolean): Boolean {
+        val hints = VoucherTextParser.parse(text)
+        ocrHints = hints
+        ocrFullText = text.trim()
+        val d = draft
+        val today = LocalDate.now()
+        val items = buildList {
+            hints.merchant?.takeIf { !it.equals(d.issuer.trim(), ignoreCase = true) }?.let {
+                add(OcrItem(OcrField.MERCHANT, it, checked = d.issuer.isBlank()))
+            }
+            hints.amountCents?.takeIf { it != parseEuroToCents(valueText) }?.let {
+                add(OcrItem(OcrField.AMOUNT, formatEuro(it), checked = valueText.isBlank()))
+            }
+            hints.code?.takeIf { c -> normalizeCode(c) != normalizeCode(d.code) && normalizeCode(c) != normalizeCode(d.barcodeValue) }?.let {
+                add(OcrItem(OcrField.CODE, it, checked = d.code.isBlank()))
+            }
+            hints.pin?.takeIf { it != d.pin }?.let { add(OcrItem(OcrField.PIN, it, checked = d.pin.isBlank())) }
+            hints.expiryDate?.takeIf { it != d.expiryDate }?.let {
+                add(OcrItem(OcrField.EXPIRY, it.formatDe(), checked = d.expiryDate == null))
+            }
+            hints.issueDate?.takeIf { it != d.issueDate }?.let {
+                add(OcrItem(OcrField.ISSUE, it.formatDe(), checked = d.issueDate == null || d.issueDate == today))
+            }
+            hints.website?.takeIf { !it.equals(d.website, ignoreCase = true) }?.let {
+                add(OcrItem(OcrField.WEBSITE, it, checked = d.website.isBlank()))
+            }
+            if (ocrFullText.isNotBlank()) {
+                val preview = ocrFullText.lines().filter { it.isNotBlank() }.joinToString(" · ")
+                add(OcrItem(OcrField.NOTES, preview.take(70) + if (preview.length > 70) " …" else "",
+                    checked = notesPreselected && d.notes.isBlank()))
+            }
+        }
+        ocrProposal = if (items.any { it.field != OcrField.NOTES } || notesPreselected) OcrProposal(ocrSource, items) else null
+        ocrSource = "Foto"
+        return hints.code != null
+    }
+
+    fun toggleOcr(field: OcrField) {
+        ocrProposal = ocrProposal?.let { p ->
+            p.copy(items = p.items.map { if (it.field == field) it.copy(checked = !it.checked) else it })
+        }
+    }
+
+    fun applyOcr() {
+        val proposal = ocrProposal ?: return
+        ocrProposal = null
+        val h = ocrHints
+        val chosen = proposal.items.filter { it.checked }.map { it.field }.toSet()
+        if (chosen.isEmpty()) return
+        if (OcrField.AMOUNT in chosen) h.amountCents?.let { valueText = centsToInput(it) }
+        draft = draft.copy(
+            code = if (OcrField.CODE in chosen) h.code ?: draft.code else draft.code,
+            pin = if (OcrField.PIN in chosen) h.pin ?: draft.pin else draft.pin,
+            expiryDate = if (OcrField.EXPIRY in chosen) h.expiryDate ?: draft.expiryDate else draft.expiryDate,
+            issueDate = if (OcrField.ISSUE in chosen) h.issueDate ?: draft.issueDate else draft.issueDate,
+            website = if (OcrField.WEBSITE in chosen) h.website ?: draft.website else draft.website,
+            notes = if (OcrField.NOTES in chosen) {
+                if (draft.notes.isBlank()) ocrFullText else draft.notes.trimEnd() + "\n\n" + ocrFullText
+            } else draft.notes,
+        )
+        // Händler zuletzt: löst die Vorschlagssuche aus, damit Ort und Karte übernommen werden können
+        if (OcrField.MERCHANT in chosen) h.merchant?.let { onMerchantQuery(it) }
+        message = "${chosen.size} ${if (chosen.size == 1) "Angabe" else "Angaben"} übernommen – bitte kurz prüfen."
+        checkDuplicateHint()
+    }
+
+    fun dismissOcr() {
+        ocrProposal = null
+    }
+
+    // ---------- Doppelte ----------
+
+    /** Hinweis direkt beim Erfassen, wenn der Code schon gespeichert ist. */
+    private fun checkDuplicateHint() {
+        val candidate = draft
+        viewModelScope.launch {
+            val match = findDuplicate(candidate, container.repository.getAll()) ?: return@launch
+            message = "Achtung: ${match.reason.label} wie „${match.existing.displayTitle}“ – evtl. schon gespeichert."
+        }
+    }
+
+    fun dismissDuplicate() {
+        duplicateWarning = null
+    }
+
+    // ---------- Piktogramm ----------
+
+    /** Piktogramm für die Kategorie dieses Gutscheins festlegen (gilt für alle mit derselben Kategorie). */
+    fun choosePictogram(category: Category) {
+        val key = categoryKeyOf(draft.category)
+        if (key.isEmpty()) {
+            // Noch keine Kategorie: die gewählte Piktogramm-Kategorie direkt eintragen
+            draft = draft.copy(category = category.label)
+            return
+        }
+        viewModelScope.launch {
+            val automatic = Category.of(draft.category)
+            container.settings.setIconOverride(key, category.takeIf { it != automatic })
+        }
+    }
+
+    fun resetPictogram() {
+        val key = categoryKeyOf(draft.category).ifEmpty { return }
+        viewModelScope.launch { container.settings.setIconOverride(key, null) }
     }
 
     fun setManualCode(value: String, format: CodeFormat) {
@@ -447,7 +630,8 @@ class VoucherEditViewModel(
     val issuerMissing: Boolean get() = draft.needsIssuer && draft.issuer.isBlank()
     val titleMissing: Boolean get() = !draft.needsIssuer && draft.title.isBlank()
 
-    fun save(onSaved: (Long) -> Unit) {
+    fun save(onSaved: (Long) -> Unit, force: Boolean = false) {
+        duplicateWarning = null
         if (issuerMissing || titleMissing) {
             showErrors = true
             message = if (issuerMissing) "Bitte den Händler eintragen – am besten über die Vorschläge."
@@ -468,6 +652,12 @@ class VoucherEditViewModel(
             remainingCents = remaining?.takeIf { value == null || it != value },
         )
         viewModelScope.launch {
+            if (!force) {
+                findDuplicate(toSave, container.repository.getAll())?.let {
+                    duplicateWarning = it
+                    return@launch
+                }
+            }
             val savedId = container.repository.save(toSave)
             // Nicht recherchiert (offline oder ohne Vorschlag eingetippt)? Im Hintergrund nachholen.
             if (toSave.needsInfoLookup) container.scheduleInfoLookup(savedId)
@@ -479,6 +669,7 @@ class VoucherEditViewModel(
     override fun onCleared() {
         if (!saved) newPhotos.forEach(container.photos::delete)
         pendingScan?.cancel()
+        pendingText?.cancel()
         cropRequest?.temp?.delete()
         super.onCleared()
     }

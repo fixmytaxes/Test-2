@@ -94,6 +94,7 @@ import de.gutscheinwallet.data.Voucher
 import de.gutscheinwallet.data.VoucherDirection
 import de.gutscheinwallet.data.VoucherRepository
 import de.gutscheinwallet.data.VoucherType
+import de.gutscheinwallet.domain.personKey
 import de.gutscheinwallet.domain.daysUntil
 import de.gutscheinwallet.domain.deadlines
 import de.gutscheinwallet.scan.BarcodeTools
@@ -164,6 +165,7 @@ fun VoucherDetailScreen(
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onShowPhoto: (String) -> Unit,
+    onOpenPerson: (String) -> Unit = {},
 ) {
     val vm = appViewModel(key = "detail-$id") { VoucherDetailViewModel(container.repository, id, container.companyInfo) }
     val voucher by vm.voucher.collectAsStateWithLifecycle()
@@ -216,7 +218,7 @@ fun VoucherDetailScreen(
 
             DeadlineSection(v, today)
 
-            DetailsSection(v)
+            DetailsSection(v, onOpenPerson)
 
             if (v.address.isNotBlank() || v.website.isNotBlank() || v.onlineRedeemable) {
                 LocationSection(v, context)
@@ -501,7 +503,7 @@ private fun DeadlineSection(v: Voucher, today: LocalDate) {
 }
 
 @Composable
-private fun DetailsSection(v: Voucher) {
+private fun DetailsSection(v: Voucher, onOpenPerson: (String) -> Unit) {
     val rows = buildList {
         if (v.person.isNotBlank()) add((if (v.direction == VoucherDirection.GIFTED) "Verschenkt an" else "Erhalten von") to v.person)
         if (v.occasion.isNotBlank()) add("Anlass" to v.occasion)
@@ -513,10 +515,21 @@ private fun DetailsSection(v: Voucher) {
     if (rows.isEmpty() && v.notes.isBlank()) return
     SectionCard(title = "Details") {
         rows.forEach { (label, value) ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+            val isPerson = value == v.person && label.startsWith(if (v.direction == VoucherDirection.GIFTED) "Verschenkt" else "Erhalten")
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .then(if (isPerson) Modifier.clickable { onOpenPerson(personKey(v.person)) } else Modifier)
+                    .padding(vertical = 3.dp),
+            ) {
                 Text(label, Modifier.weight(0.45f), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(value, Modifier.weight(0.55f), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    if (isPerson) "$value ›" else value,
+                    Modifier.weight(0.55f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isPerson) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Unspecified,
+                )
             }
         }
         if (v.notes.isNotBlank()) {

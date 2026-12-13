@@ -1,5 +1,11 @@
 package de.gutscheinwallet.ui.settings
 
+import androidx.compose.foundation.layout.width
+
+import androidx.compose.ui.draw.clip
+
+import androidx.compose.foundation.clickable
+
 import android.Manifest
 import android.content.Intent
 import android.os.Build
@@ -58,6 +64,13 @@ import de.gutscheinwallet.AppContainer
 import de.gutscheinwallet.BuildConfig
 import de.gutscheinwallet.data.AppSettings
 import de.gutscheinwallet.data.VoucherDirection
+import de.gutscheinwallet.domain.Category
+import de.gutscheinwallet.domain.categoryKeyOf
+import de.gutscheinwallet.ui.components.CategoryBadge
+import de.gutscheinwallet.ui.components.IconPickerDialog
+import de.gutscheinwallet.ui.setup.AppLockRow
+import de.gutscheinwallet.ui.setup.NearbyRow
+import de.gutscheinwallet.ui.setup.rememberSetupStatus
 import de.gutscheinwallet.reminders.Notifications
 import de.gutscheinwallet.reminders.ReminderWorker
 import kotlinx.coroutines.launch
@@ -65,7 +78,7 @@ import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(container: AppContainer) {
+fun SettingsScreen(container: AppContainer, onOpenSetup: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -94,6 +107,9 @@ fun SettingsScreen(container: AppContainer) {
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         confirmImport = uri
     }
+    val setup = rememberSetupStatus()
+    val categories by container.repository.categories.collectAsState(initial = emptyList())
+    var pickIconFor by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("Einstellungen") }) },
@@ -124,6 +140,73 @@ fun SettingsScreen(container: AppContainer) {
                             Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
                         )
                     }) { Text("Android-Einstellungen öffnen") }
+                }
+                HorizontalDivider()
+                Text(
+                    when {
+                        setup == null -> "Einrichtung wird geprüft …"
+                        setup.criticalOk && setup.batteryUnrestricted -> "✓ Erinnerungen kommen auch nach Monaten ohne App-Nutzung an."
+                        setup.criticalOk -> "Fast fertig: Für maximale Zuverlässigkeit die Akku-Optimierung ausnehmen."
+                        else -> "Android könnte die App bei längerer Nichtnutzung einschränken – bitte prüfen."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (setup?.criticalOk == false) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                )
+                OutlinedButton(onClick = onOpenSetup) { Text("Einrichtung & Berechtigungen prüfen") }
+            }
+
+            SettingsCard("Sicherheit") {
+                AppLockRow(container, showTimeout = true)
+                Text(
+                    "Passkeys sind für die Anmeldung bei Online-Diensten gedacht. Die Gutschein-Wallet hat kein Konto " +
+                        "und keinen Server – deine Daten bleiben auf dem Gerät. Deshalb entsperrt sie direkt mit " +
+                        "Fingerabdruck, Gesicht oder Displaysperre, also genauso, wie ein Passkey auf dem Handy freigegeben wird.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            SettingsCard("In der Nähe") {
+                NearbyRow(container, showRadius = true)
+            }
+
+            SettingsCard("Kategorien & Piktogramme") {
+                val overrides = settings.iconOverrides
+                val inUse = categories.distinctBy { categoryKeyOf(it) }
+                if (inUse.isEmpty()) {
+                    Text("Sobald Gutscheine Kategorien haben, kannst du hier jedes Piktogramm anpassen.",
+                        style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    Text("Antippen, um das Piktogramm einer Kategorie zu ändern. Es gilt überall in der App.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    inUse.forEach { label ->
+                        val key = categoryKeyOf(label)
+                        val category = Category.forText(label, overrides) ?: Category.OTHER
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { pickIconFor = label }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CategoryBadge(category, size = 36.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(label, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    if (key in overrides) "Eigenes Piktogramm: ${category.label}" else "Automatisch: ${category.label}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    if (overrides.isNotEmpty()) {
+                        TextButton(onClick = { scope.launch { repo.resetIconOverrides() } }) {
+                            Text("Alle Piktogramme zurücksetzen")
+                        }
+                    }
                 }
             }
 
@@ -197,8 +280,14 @@ fun SettingsScreen(container: AppContainer) {
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { exportLauncher.launch("Gutscheine-${LocalDate.now()}.zip") }) { Text("Sichern") }
-                    OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/zip", "application/octet-stream")) }) {
+                    Button(onClick = {
+                        container.appLock.allowExternal()
+                        exportLauncher.launch("Gutscheine-${LocalDate.now()}.zip")
+                    }) { Text("Sichern") }
+                    OutlinedButton(onClick = {
+                        container.appLock.allowExternal()
+                        importLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                    }) {
                         Text("Wiederherstellen")
                     }
                 }
@@ -215,7 +304,7 @@ fun SettingsScreen(container: AppContainer) {
                 Text(
                     "Erinnerungen laufen über Android und kommen in der Regel zur eingestellten Uhrzeit, teils mit " +
                         "einigen Minuten Verzögerung. Manche Hersteller beenden Apps im Hintergrund aggressiv – dann " +
-                        "die Akku-Optimierung für diese App ausschalten.",
+                        "unter „Einrichtung & Berechtigungen prüfen“ die Akku-Optimierung ausnehmen.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -238,6 +327,24 @@ fun SettingsScreen(container: AppContainer) {
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    pickIconFor?.let { label ->
+        val key = categoryKeyOf(label)
+        val overrides = settings.iconOverrides
+        IconPickerDialog(
+            categoryLabel = label,
+            current = Category.forText(label, overrides) ?: Category.OTHER,
+            isCustom = key in overrides,
+            onPick = { picked ->
+                scope.launch { repo.setIconOverride(key, picked.takeIf { it != Category.of(label) }) }
+            },
+            onReset = {
+                scope.launch { repo.setIconOverride(key, null) }
+                pickIconFor = null
+            },
+            onDismiss = { pickIconFor = null },
+        )
     }
 
     confirmImport?.let { uri ->

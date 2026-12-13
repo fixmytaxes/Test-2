@@ -1,11 +1,7 @@
 package de.gutscheinwallet.ui
 
-import android.Manifest
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.ui.platform.LocalContext
-import de.gutscheinwallet.reminders.Notifications
+import android.net.Uri
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
@@ -43,7 +39,10 @@ import de.gutscheinwallet.data.VoucherDirection
 import de.gutscheinwallet.ui.detail.VoucherDetailScreen
 import de.gutscheinwallet.ui.edit.VoucherEditScreen
 import de.gutscheinwallet.ui.list.WalletScreen
+import de.gutscheinwallet.ui.components.LocalIconOverrides
 import de.gutscheinwallet.ui.map.VoucherMapScreen
+import de.gutscheinwallet.ui.person.PersonScreen
+import de.gutscheinwallet.ui.setup.SetupScreen
 import de.gutscheinwallet.ui.photo.PhotoViewerScreen
 import de.gutscheinwallet.ui.settings.SettingsScreen
 import de.gutscheinwallet.ui.summary.SummaryScreen
@@ -56,12 +55,17 @@ object Routes {
     const val SETTINGS = "settings"
     const val DETAIL = "detail/{id}"
     const val EDIT = "edit/{id}?direction={direction}"
+    const val EDIT_SHARED = "edit-shared"
     const val PHOTO = "photo/{id}/{side}"
+    const val SETUP = "setup?first={first}"
+    const val PERSON = "person/{key}"
 
     fun detail(id: Long) = "detail/$id"
     fun edit(id: Long = 0, direction: VoucherDirection? = null) =
         "edit/$id" + (direction?.let { "?direction=${it.name}" } ?: "")
     fun photo(id: Long, side: String) = "photo/$id/$side"
+    fun setup(first: Boolean) = "setup?first=$first"
+    fun person(key: String) = "person/${Uri.encode(key)}"
 }
 
 private data class TopLevel(val route: String, val label: String, val icon: ImageVector)
@@ -88,13 +92,12 @@ fun AppRoot(
     val backStack by nav.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
     val pending by deepLinks.collectAsState()
-    val context = LocalContext.current
+    val settings by container.settings.settings.collectAsState(initial = null)
 
-    // Einmal beim Start um Erlaubnis für Benachrichtigungen bitten (Android 13+)
-    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !Notifications.canPost(context)) {
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    // Beim ersten Start: Einrichtung (Benachrichtigungen, App nicht pausieren, Akku …)
+    LaunchedEffect(settings?.onboardingDone) {
+        if (settings?.onboardingDone == false && currentRoute?.startsWith("setup") != true) {
+            nav.navigate(Routes.setup(first = true)) { launchSingleTop = true }
         }
     }
 
@@ -102,10 +105,13 @@ fun AppRoot(
         when (val link = pending) {
             is DeepLink.VoucherDetail -> nav.navigate(Routes.detail(link.id)) { launchSingleTop = true }
             DeepLink.Summary -> nav.switchTab(Routes.SUMMARY)
+            DeepLink.FromShare -> nav.navigate(Routes.EDIT_SHARED)
             null -> return@LaunchedEffect
         }
         onDeepLinkHandled()
     }
+
+    CompositionLocalProvider(LocalIconOverrides provides (settings?.iconOverrides ?: emptyMap())) {
 
     Scaffold(
         bottomBar = {
@@ -135,16 +141,55 @@ fun AppRoot(
                     container = container,
                     onOpen = { nav.navigate(Routes.detail(it)) },
                     onAdd = { direction -> nav.navigate(Routes.edit(direction = direction)) },
+                    onOpenSetup = { nav.navigate(Routes.setup(first = false)) },
                 )
             }
             composable(Routes.MAP) {
                 VoucherMapScreen(container = container, onOpen = { nav.navigate(Routes.detail(it)) })
             }
             composable(Routes.SUMMARY) {
-                SummaryScreen(container = container, onOpen = { nav.navigate(Routes.detail(it)) })
+                SummaryScreen(
+                    container = container,
+                    onOpen = { nav.navigate(Routes.detail(it)) },
+                    onOpenPerson = { nav.navigate(Routes.person(it)) },
+                )
             }
             composable(Routes.SETTINGS) {
-                SettingsScreen(container = container)
+                SettingsScreen(container = container, onOpenSetup = { nav.navigate(Routes.setup(first = false)) })
+            }
+            composable(
+                Routes.SETUP,
+                arguments = listOf(navArgument("first") { type = NavType.BoolType; defaultValue = false }),
+            ) { entry ->
+                val first = entry.arguments?.getBoolean("first") ?: false
+                SetupScreen(container = container, firstRun = first, onDone = {
+                    if (!nav.popBackStack()) nav.navigate(Routes.WALLET)
+                })
+            }
+            composable(Routes.PERSON, arguments = listOf(navArgument("key") { type = NavType.StringType })) { entry ->
+                PersonScreen(
+                    container = container,
+                    personKey = entry.arguments?.getString("key").orEmpty(),
+                    onBack = { nav.popBackStack() },
+                    onOpen = { nav.navigate(Routes.detail(it)) },
+                )
+            }
+            composable(Routes.EDIT_SHARED) {
+                VoucherEditScreen(
+                    container = container,
+                    id = 0L,
+                    initialDirection = VoucherDirection.RECEIVED,
+                    fromShare = true,
+                    onDone = { savedId ->
+                        nav.popBackStack()
+                        nav.navigate(Routes.detail(savedId))
+                    },
+                    onCancel = { nav.popBackStack() },
+                    onOpenExisting = { existing ->
+                        nav.popBackStack()
+                        nav.navigate(Routes.detail(existing))
+                    },
+                )
             }
             composable(Routes.DETAIL, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
                 val id = entry.arguments?.getLong("id") ?: 0L
@@ -154,6 +199,7 @@ fun AppRoot(
                     onBack = { nav.popBackStack() },
                     onEdit = { nav.navigate(Routes.edit(id)) },
                     onShowPhoto = { side -> nav.navigate(Routes.photo(id, side)) },
+                    onOpenPerson = { key -> nav.navigate(Routes.person(key)) },
                 )
             }
             composable(
@@ -175,6 +221,10 @@ fun AppRoot(
                         if (id == 0L) nav.navigate(Routes.detail(savedId))
                     },
                     onCancel = { nav.popBackStack() },
+                    onOpenExisting = { existing ->
+                        nav.popBackStack()
+                        nav.navigate(Routes.detail(existing))
+                    },
                 )
             }
             composable(
@@ -192,6 +242,7 @@ fun AppRoot(
                 )
             }
         }
+    }
     }
 }
 

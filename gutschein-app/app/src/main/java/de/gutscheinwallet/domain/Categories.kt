@@ -77,11 +77,22 @@ enum class Category(val label: String, val keywords: List<String>, val suggested
             } ?: OTHER
         }
 
-        /** Gutschein → Piktogramm-Kategorie: eingetragene Kategorie, sonst nach Art des Gutscheins. */
-        fun forVoucher(v: Voucher): Category = of(v.category) ?: when (v.type) {
-            VoucherType.VALUE -> GIFT
-            VoucherType.SERVICE -> EXPERIENCE
-            VoucherType.PERSONAL -> PERSONAL
+        /**
+         * Gutschein → Piktogramm-Kategorie: selbst gewähltes Piktogramm der Kategorie,
+         * sonst erkannte Kategorie, sonst nach Art des Gutscheins.
+         */
+        fun forVoucher(v: Voucher, overrides: Map<String, Category> = emptyMap()): Category =
+            forText(v.category, overrides) ?: when (v.type) {
+                VoucherType.VALUE -> GIFT
+                VoucherType.SERVICE -> EXPERIENCE
+                VoucherType.PERSONAL -> PERSONAL
+            }
+
+        /** Kategorie-Text → Piktogramm unter Berücksichtigung selbst gewählter Piktogramme. */
+        fun forText(text: String, overrides: Map<String, Category> = emptyMap()): Category? {
+            val key = categoryKeyOf(text)
+            if (key.isEmpty()) return null
+            return overrides[key] ?: of(text)
         }
 
         /** Kategorie aus einem OpenStreetMap-Objekt (z. B. shop=books → Bücher); "" wenn unklar. */
@@ -191,4 +202,6 @@ enum class Category(val label: String, val keywords: List<String>, val suggested
 }
 
 /** Schlüssel zum Gruppieren/Filtern: gleiche Kategorie trotz anderer Groß-/Kleinschreibung. */
-val Voucher.categoryKey: String get() = category.trim().lowercase(Locale.GERMAN)
+val Voucher.categoryKey: String get() = categoryKeyOf(category)
+
+fun categoryKeyOf(text: String): String = text.trim().lowercase(Locale.GERMAN)

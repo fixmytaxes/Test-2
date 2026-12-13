@@ -1,5 +1,17 @@
 package de.gutscheinwallet.ui.map
 
+import androidx.compose.material.icons.outlined.Close
+
+import androidx.compose.material3.IconButton
+
+import androidx.compose.foundation.layout.PaddingValues
+
+import androidx.compose.foundation.layout.heightIn
+
+import androidx.compose.foundation.lazy.items
+
+import androidx.compose.foundation.lazy.LazyColumn
+
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -76,6 +88,7 @@ import de.gutscheinwallet.domain.urgency
 import de.gutscheinwallet.ui.appViewModel
 import de.gutscheinwallet.ui.components.CategoryFilterRow
 import de.gutscheinwallet.ui.components.VoucherCard
+import de.gutscheinwallet.ui.components.LocalIconOverrides
 import de.gutscheinwallet.ui.components.categoryOptions
 import de.gutscheinwallet.ui.components.icon
 import de.gutscheinwallet.ui.components.withCategory
@@ -97,6 +110,11 @@ import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
+import org.osmdroid.events.DelayedMapListener
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
+import kotlin.math.abs
 import java.io.File
 import java.time.LocalDate
 import kotlin.math.acos
@@ -124,7 +142,10 @@ fun VoucherMapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     var filter by rememberSaveable { mutableStateOf(MapFilter.ALL) }
     var selectedId by rememberSaveable { mutableStateOf<Long?>(null) }
+    /** Gutscheine eines angetippten Bündels, die am selben Ort liegen (Liste unten). */
+    var clusterIds by rememberSaveable { mutableStateOf<List<Long>>(emptyList()) }
     var categoryFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    val overrides = LocalIconOverrides.current
 
     val ofDirection = all.orEmpty().filter { it.isActive }.filter {
         when (filter) {
@@ -133,11 +154,12 @@ fun VoucherMapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
             MapFilter.GIFTED -> it.direction == VoucherDirection.GIFTED
         }
     }
-    val options = categoryOptions(ofDirection)
+    val options = categoryOptions(ofDirection, LocalIconOverrides.current)
     val category = categoryFilter?.takeIf { key -> options.any { it.key == key } }
     val active = ofDirection.withCategory(category)
     val located = active.filter { it.hasLocation }
     val selected = located.firstOrNull { it.id == selectedId }
+    val clusterList = clusterIds.mapNotNull { id -> located.firstOrNull { it.id == id } }
 
     val map = rememberMapController(context)
 
@@ -169,8 +191,12 @@ fun VoucherMapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
     }
 
     val pinColors = PinColors(received = Teal.toArgb(), gifted = GiftBlue.toArgb(), urgent = Warning.toArgb())
-    LaunchedEffect(located, selectedId) {
-        map.showVouchers(located, selectedId, today, pinColors, onSelect = { selectedId = it })
+    LaunchedEffect(located, selectedId, overrides) {
+        map.showVouchers(
+            located, selectedId, today, pinColors, overrides,
+            onSelect = { selectedId = it; clusterIds = emptyList() },
+            onClusterList = { ids -> clusterIds = ids; selectedId = null },
+        )
     }
     // Startansicht: alle Gutscheine mit Ort (sonst ganz Deutschland)
     var fitted by remember { mutableStateOf(false) }
@@ -193,13 +219,14 @@ fun VoucherMapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 MapFilter.entries.forEach { f ->
-                    FilterChip(selected = filter == f, onClick = { filter = f; selectedId = null }, label = { Text(f.label) })
+                    FilterChip(selected = filter == f, onClick = { filter = f; selectedId = null; clusterIds = emptyList() },
+                        label = { Text(f.label) })
                 }
             }
             CategoryFilterRow(
                 options,
                 category,
-                onSelect = { categoryFilter = it; selectedId = null },
+                onSelect = { categoryFilter = it; selectedId = null; clusterIds = emptyList() },
                 contentPadding = 16.dp,
             )
             Text(
@@ -209,15 +236,22 @@ fun VoucherMapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
             Box(Modifier.fillMaxSize().clipToBounds()) {
-                MapViewHost(map, onMapTap = { selectedId = null })
+                MapViewHost(map, onMapTap = { selectedId = null; clusterIds = emptyList() })
 
                 Legend(Modifier.align(Alignment.TopStart).padding(10.dp))
 
                 Column(
-                    Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = if (selected != null) 150.dp else 40.dp),
+                    Modifier.align(Alignment.BottomEnd).padding(
+                        end = 12.dp,
+                        bottom = when {
+                            clusterList.isNotEmpty() -> 300.dp
+                            selected != null -> 150.dp
+                            else -> 40.dp
+                        },
+                    ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    SmallFloatingActionButton(onClick = { selectedId = null; map.fitTo(located) }) {
+                    SmallFloatingActionButton(onClick = { selectedId = null; clusterIds = emptyList(); map.fitTo(located) }) {
                         Icon(Icons.Outlined.CenterFocusStrong, contentDescription = "Alle Gutscheine zeigen")
                     }
                     SmallFloatingActionButton(onClick = {
@@ -228,7 +262,15 @@ fun VoucherMapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
                     }
                 }
 
-                if (selected != null) {
+                if (clusterList.isNotEmpty()) {
+                    ClusterPanel(
+                        vouchers = clusterList,
+                        today = today,
+                        onOpen = onOpen,
+                        onClose = { clusterIds = emptyList() },
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = 20.dp),
+                    )
+                } else if (selected != null) {
                     VoucherCard(
                         voucher = selected,
                         today = today,
@@ -255,6 +297,26 @@ fun VoucherMapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
     }
 }
 
+/** Liste der Gutscheine eines Bündels, die am selben Ort liegen (z. B. Einkaufszentrum). */
+@Composable
+private fun ClusterPanel(vouchers: List<Voucher>, today: LocalDate, onOpen: (Long) -> Unit, onClose: () -> Unit, modifier: Modifier) {
+    Surface(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), tonalElevation = 3.dp, shadowElevation = 6.dp) {
+        Column(Modifier.padding(top = 4.dp, bottom = 8.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${vouchers.size} Gutscheine an diesem Ort", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, contentDescription = "Schließen") }
+            }
+            LazyColumn(
+                Modifier.heightIn(max = 260.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(vouchers, key = { it.id }) { v -> VoucherCard(v, today, onClick = { onOpen(v.id) }) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Legend(modifier: Modifier) {
     Surface(modifier = modifier, shape = RoundedCornerShape(12.dp), tonalElevation = 3.dp, shadowElevation = 3.dp) {
@@ -262,6 +324,8 @@ private fun Legend(modifier: Modifier) {
             LegendRow("Erhalten", Teal)
             LegendRow("Verschenkt", GiftBlue)
             LegendRow("≤ 30 Tage / abgelaufen", Warning)
+            Text("Zahl = gebündelte Pins", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -335,6 +399,17 @@ private class MapController(context: Context) {
     private val markers = FolderOverlay()
     private var myLocation: MyLocationNewOverlay? = null
     private val pinCache = HashMap<Triple<Int, Boolean, Category>, BitmapDrawable>()
+    private val clusterCache = HashMap<Pair<Int, Int>, BitmapDrawable>()
+
+    // Zuletzt gezeigte Daten – beim Zoomen werden die Bündel neu berechnet
+    private var vouchers: List<Voucher> = emptyList()
+    private var selectedId: Long? = null
+    private var today: LocalDate = LocalDate.now()
+    private var colors = PinColors(0, 0, 0)
+    private var overrides: Map<String, Category> = emptyMap()
+    private var onSelect: (Long) -> Unit = {}
+    private var onClusterList: (List<Long>) -> Unit = {}
+    private var clusteredAtZoom = Double.NaN
 
     init {
         // Tipp auf freie Kartenfläche schließt die Gutschein-Karte unten (liegt unter den Pins)
@@ -344,29 +419,102 @@ private class MapController(context: Context) {
         }))
         view.overlays.add(markers)
         view.overlays.add(CopyrightOverlay(context))
+        view.addMapListener(DelayedMapListener(object : MapListener {
+            override fun onScroll(event: ScrollEvent?): Boolean = false
+            override fun onZoom(event: ZoomEvent?): Boolean {
+                if (abs(view.zoomLevelDouble - clusteredAtZoom) >= 0.25) rebuild()
+                return false
+            }
+        }, 120))
     }
 
-    fun showVouchers(vouchers: List<Voucher>, selectedId: Long?, today: LocalDate, colors: PinColors, onSelect: (Long) -> Unit) {
+    fun showVouchers(
+        vouchers: List<Voucher>,
+        selectedId: Long?,
+        today: LocalDate,
+        colors: PinColors,
+        overrides: Map<String, Category>,
+        onSelect: (Long) -> Unit,
+        onClusterList: (List<Long>) -> Unit,
+    ) {
+        this.vouchers = vouchers
+        this.selectedId = selectedId
+        this.today = today
+        this.colors = colors
+        this.overrides = overrides
+        this.onSelect = onSelect
+        this.onClusterList = onClusterList
+        rebuild()
+    }
+
+    private fun colorOf(v: Voucher): Int = when {
+        v.urgency(today) == Urgency.CRITICAL || v.urgency(today) == Urgency.EXPIRED -> colors.urgent
+        v.direction == VoucherDirection.GIFTED -> colors.gifted
+        else -> colors.received
+    }
+
+    /** Pins nach Bildschirmabstand bündeln: nahe beieinander → ein Kreis mit Anzahl. */
+    private fun rebuild() {
+        val zoom = view.zoomLevelDouble
+        clusteredAtZoom = zoom
         markers.items.toList().forEach { (it as? Marker)?.onDetach(view) }
         markers.items.clear()
-        // Ausgewählter Pin zuletzt, damit er oben liegt
-        vouchers.sortedBy { it.id == selectedId }.forEach { v ->
-            val color = when {
-                v.urgency(today) == Urgency.CRITICAL || v.urgency(today) == Urgency.EXPIRED -> colors.urgent
-                v.direction == VoucherDirection.GIFTED -> colors.gifted
-                else -> colors.received
+
+        val selected = vouchers.firstOrNull { it.id == selectedId }
+        // Dringende zuerst, damit sie Mittelpunkt eines Bündels werden
+        val points = vouchers.filter { it.id != selectedId }
+            .sortedBy { colorOf(it) != colors.urgent }
+            .map { v ->
+                val (x, y) = mercatorPixels(v.latitude!!, v.longitude!!, zoom)
+                ClusterPoint(v, x, y)
             }
-            val marker = Marker(view).apply {
-                position = GeoPoint(v.latitude!!, v.longitude!!)
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                icon = pin(color, large = v.id == selectedId, category = Category.forVoucher(v))
-                title = v.displayTitle
-                setInfoWindow(null)
-                setOnMarkerClickListener { _, _ -> onSelect(v.id); true }
-            }
-            markers.add(marker)
+        val clusters = clusterPoints(points, radiusPx = CLUSTER_RADIUS_DP)
+        clusters.forEach { cluster ->
+            if (cluster.size == 1) addPin(cluster.items.first(), large = false) else addCluster(cluster.items)
         }
+        // Ausgewählter Pin zuletzt, damit er oben liegt
+        selected?.let { addPin(it, large = true) }
         view.invalidate()
+    }
+
+    private fun addPin(v: Voucher, large: Boolean) {
+        markers.add(Marker(view).apply {
+            position = GeoPoint(v.latitude!!, v.longitude!!)
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            icon = pin(colorOf(v), large = large, category = Category.forVoucher(v, overrides))
+            title = v.displayTitle
+            setInfoWindow(null)
+            setOnMarkerClickListener { _, _ -> onSelect(v.id); true }
+        })
+    }
+
+    private fun addCluster(members: List<Voucher>) {
+        val points = members.map { GeoPoint(it.latitude!!, it.longitude!!) }
+        val box = BoundingBox.fromGeoPointsSafe(points)
+        val color = when {
+            members.any { colorOf(it) == colors.urgent } -> colors.urgent
+            members.count { it.direction == VoucherDirection.GIFTED } > members.size / 2 -> colors.gifted
+            else -> colors.received
+        }
+        markers.add(Marker(view).apply {
+            position = GeoPoint(points.sumOf { it.latitude } / points.size, points.sumOf { it.longitude } / points.size)
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            icon = clusterCache.getOrPut(color to members.size) {
+                BitmapDrawable(view.resources, drawCluster(view.context, color, members.size))
+            }
+            title = "${members.size} Gutscheine"
+            setInfoWindow(null)
+            setOnMarkerClickListener { _, _ ->
+                // Alles am selben Ort (oder schon ganz nah dran): Liste zeigen, sonst hineinzoomen
+                val samePlace = box.latitudeSpan < 0.0004 && box.longitudeSpanWithDateLine < 0.0006
+                if (samePlace || view.zoomLevelDouble >= 17.5) {
+                    onClusterList(members.map { it.id })
+                } else {
+                    view.zoomToBoundingBox(box.increaseByScale(1.6f), true, (64 * view.resources.displayMetrics.density).roundToInt())
+                }
+                true
+            }
+        })
     }
 
     fun fitTo(vouchers: List<Voucher>) {
@@ -439,6 +587,37 @@ private class MapController(context: Context) {
         pinCache.getOrPut(Triple(color, large, category)) {
             BitmapDrawable(view.resources, drawPin(view.context, color, large, category.icon))
         }
+}
+
+/** Bündel-Radius in dp (Kacheln sind auf die Bildschirmdichte skaliert, daher dp = Mercator-Pixel). */
+private const val CLUSTER_RADIUS_DP = 46.0
+
+/** Runder Bündel-Pin mit Anzahl, hellem Hof und weißem Rand. */
+private fun drawCluster(context: Context, color: Int, count: Int): Bitmap {
+    val density = context.resources.displayMetrics.density
+    val diameter = ((if (count < 10) 40 else if (count < 100) 46 else 52) * density).roundToInt()
+    val halo = 5f * density
+    val size = (diameter + 2 * halo).roundToInt()
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    val c = size / 2f
+    val r = diameter / 2f
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    paint.color = (color and 0x00FFFFFF) or 0x40000000
+    canvas.drawCircle(c, c, r + halo, paint)
+    paint.color = color
+    canvas.drawCircle(c, c, r, paint)
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 2.5f * density
+    paint.color = android.graphics.Color.WHITE
+    canvas.drawCircle(c, c, r - 1.25f * density, paint)
+    paint.style = Paint.Style.FILL
+    paint.textAlign = Paint.Align.CENTER
+    paint.textSize = (if (count < 100) 16 else 14) * density
+    paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+    val text = if (count > 999) "999+" else count.toString()
+    canvas.drawText(text, c, c - (paint.descent() + paint.ascent()) / 2, paint)
+    return bitmap
 }
 
 /** Tropfenförmiger Kartenpin mit weißem Rand und dem weißen Kategorie-Piktogramm. */

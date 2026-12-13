@@ -1,6 +1,7 @@
 package de.gutscheinwallet.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -169,15 +170,18 @@ fun CategoryBadge(category: Category, modifier: Modifier = Modifier, size: Dp = 
     }
 }
 
+/** Selbst gewählte Piktogramme je Kategorie-Schlüssel (aus den Einstellungen). */
+val LocalIconOverrides = staticCompositionLocalOf<Map<String, Category>> { emptyMap() }
+
 @Composable
 fun VoucherBadge(voucher: Voucher, modifier: Modifier = Modifier, size: Dp = 48.dp) =
-    CategoryBadge(Category.forVoucher(voucher), modifier, size)
+    CategoryBadge(Category.forVoucher(voucher, LocalIconOverrides.current), modifier, size)
 
 /** Eine Kategorie in der Filterleiste. key = "" steht für „ohne Kategorie“. */
 data class CategoryOption(val key: String, val label: String, val category: Category, val count: Int)
 
 /** Kategorien der gezeigten Gutscheine – häufigste zuerst, gleiche Schreibweisen zusammengefasst. */
-fun categoryOptions(vouchers: List<Voucher>): List<CategoryOption> =
+fun categoryOptions(vouchers: List<Voucher>, overrides: Map<String, Category> = emptyMap()): List<CategoryOption> =
     vouchers.groupBy { it.categoryKey }
         .map { (key, list) ->
             val label = if (key.isEmpty()) "Ohne Kategorie"
@@ -185,7 +189,7 @@ fun categoryOptions(vouchers: List<Voucher>): List<CategoryOption> =
             CategoryOption(
                 key = key,
                 label = label,
-                category = if (key.isEmpty()) Category.OTHER else Category.of(label) ?: Category.OTHER,
+                category = if (key.isEmpty()) Category.OTHER else Category.forText(label, overrides) ?: Category.OTHER,
                 count = list.size,
             )
         }

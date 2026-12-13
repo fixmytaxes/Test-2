@@ -5,4 +5,7 @@
     <string name="channel_deadlines_desc">Erinnert rechtzeitig, bevor ein Gutschein abläuft oder verjährt.</string>
     <string name="channel_monthly">Monatsübersicht</string>
     <string name="channel_monthly_desc">Zu Monatsbeginn eine Übersicht aller aktiven Gutscheine.</string>
+    <string name="channel_nearby">In der Nähe</string>
+    <string name="channel_nearby_desc">Hinweis, wenn du in der Nähe eines Geschäfts bist, für das du einen Gutschein hast.</string>
+    <string name="share_label">Als Gutschein speichern</string>
 </resources>

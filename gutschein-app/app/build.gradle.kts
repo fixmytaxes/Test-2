@@ -32,8 +32,8 @@ android {
         applicationId = "de.gutscheinwallet"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
 
         buildConfigField("String", "MAPS_API_KEY", "\"$mapsApiKey\"")
 
@@ -114,6 +114,12 @@ dependencies {
     implementation(libs.zxing.core)
     implementation(libs.coil.compose)
     implementation(libs.coroutines.play.services)
+    implementation(libs.mlkit.text)
+    implementation(libs.play.location)
+    implementation(libs.biometric)
+    implementation(libs.appcompat)
+    implementation(libs.fragment.ktx)
+    implementation(libs.lifecycle.process)
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)

@@ -21,7 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.RestartAlt
-import androidx.compose.material.icons.outlined.RotateRight
+import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -147,7 +147,7 @@ fun CropScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             IconButton(onClick = onRotate, enabled = !busy) {
-                Icon(Icons.Outlined.RotateRight, contentDescription = "Um 90° drehen", tint = Color.White)
+                Icon(Icons.AutoMirrored.Outlined.RotateRight, contentDescription = "Um 90° drehen", tint = Color.White)
             }
             IconButton(onClick = { rect = CropRect.FULL }, enabled = !busy) {
                 Icon(Icons.Outlined.RestartAlt, contentDescription = "Zurücksetzen", tint = Color.White)

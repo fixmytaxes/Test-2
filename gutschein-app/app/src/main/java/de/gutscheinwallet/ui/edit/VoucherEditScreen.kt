@@ -28,6 +28,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.automirrored.outlined.TextSnippet
 import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Image
@@ -40,6 +42,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -94,7 +97,10 @@ import de.gutscheinwallet.data.VoucherDirection
 import de.gutscheinwallet.data.VoucherType
 import de.gutscheinwallet.domain.Category
 import de.gutscheinwallet.places.AddressSuggestion
+import de.gutscheinwallet.domain.categoryKeyOf
 import de.gutscheinwallet.ui.components.CategoryBadge
+import de.gutscheinwallet.ui.components.IconPickerDialog
+import de.gutscheinwallet.ui.components.LocalIconOverrides
 import de.gutscheinwallet.ui.components.color
 import de.gutscheinwallet.ui.components.icon
 import de.gutscheinwallet.ui.appViewModel
@@ -113,8 +119,10 @@ fun VoucherEditScreen(
     initialDirection: VoucherDirection,
     onDone: (Long) -> Unit,
     onCancel: () -> Unit,
+    fromShare: Boolean = false,
+    onOpenExisting: (Long) -> Unit = {},
 ) {
-    val vm = appViewModel(key = "edit-$id") { VoucherEditViewModel(container, id, initialDirection) }
+    val vm = appViewModel(key = "edit-$id-$fromShare") { VoucherEditViewModel(container, id, initialDirection, fromShare) }
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val d = vm.draft
@@ -135,6 +143,9 @@ fun VoucherEditScreen(
         vm.onGalleryPicked(context, uri, gallerySide)
     }
     var manualCodeDialog by remember { mutableStateOf(false) }
+    var iconPicker by remember { mutableStateOf(false) }
+    // Kamera/Galerie sind eigene Apps: bei der Rückkehr nicht erneut sperren
+    val external = container.appLock::allowExternal
 
     Scaffold(
         topBar = {
@@ -177,7 +188,8 @@ fun VoucherEditScreen(
             FormCard("Foto & Code") {
                 if (vm.busy) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text("Foto wird gespeichert …", style = MaterialTheme.typography.bodySmall)
+                    Text(if (vm.readingText) "Text und Codes werden erkannt …" else "Foto wird gespeichert …",
+                        style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(8.dp))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -185,8 +197,9 @@ fun VoucherEditScreen(
                         PhotoSlot(
                             label = if (side == PhotoSide.FRONT) "Vorderseite" else "Rückseite",
                             file = vm.photoFile(if (side == PhotoSide.FRONT) d.photoFront else d.photoBack),
-                            onCamera = { takePicture.launch(vm.prepareCapture(side)) },
+                            onCamera = { external(10); takePicture.launch(vm.prepareCapture(side)) },
                             onGallery = {
+                                external(10)
                                 gallerySide = side
                                 pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             },
@@ -215,7 +228,7 @@ fun VoucherEditScreen(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(onClick = { vm.scanLive(context) }, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = { external(5); vm.scanLive(context) }, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Code live scannen")
@@ -223,9 +236,10 @@ fun VoucherEditScreen(
                     TextButton(onClick = { manualCodeDialog = true }) { Text("Manuell") }
                 }
                 Text(
-                    "Tipp: Ein Foto mit gut lesbarem QR-Code genügt – der Code wird automatisch übernommen und " +
-                        "später groß zum Vorzeigen angezeigt. Nach der Aufnahme kannst du das Foto zuschneiden; " +
-                        "das Originalfoto bleibt jederzeit abrufbar.",
+                    "Tipp: Ein Foto genügt – QR-/Strichcodes werden übernommen und Wert, Code, PIN und " +
+                        "Ablaufdatum aus dem Text erkannt (auf dem Gerät, ohne Upload). Du bestätigst, was übernommen " +
+                        "wird. Das Originalfoto bleibt jederzeit abrufbar. Fotos und PDFs lassen sich auch aus " +
+                        "anderen Apps über „Teilen“ an die Gutschein-Wallet schicken.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -254,17 +268,24 @@ fun VoucherEditScreen(
                     else "z. B. Einmal Rasenmähen, Kochabend",
                     isError = vm.showErrors && vm.titleMissing,
                 )
-                val pictogram = Category.forVoucher(d)
+                val overrides = LocalIconOverrides.current
+                val pictogram = Category.forVoucher(d, overrides)
                 OutlinedTextField(
                     value = d.category,
                     onValueChange = { v -> vm.update { it.copy(category = v) } },
                     label = { Text("Kategorie") },
                     placeholder = { Text("z. B. Restaurant, Wellness") },
-                    leadingIcon = { CategoryBadge(pictogram, size = 32.dp) },
+                    leadingIcon = {
+                        CategoryBadge(
+                            pictogram,
+                            size = 32.dp,
+                            modifier = Modifier.clip(RoundedCornerShape(9.dp)).clickable { iconPicker = true },
+                        )
+                    },
                     supportingText = {
                         Text(
-                            if (d.category.isBlank()) "Wird beim Händlervorschlag oft automatisch erkannt."
-                            else "Piktogramm: ${pictogram.label} – gilt für alle Gutscheine dieser Kategorie.",
+                            if (d.category.isBlank()) "Wird beim Händlervorschlag oft automatisch erkannt. Piktogramm antippen zum Auswählen."
+                            else "Piktogramm: ${pictogram.label} – antippen zum Ändern; gilt für alle Gutscheine dieser Kategorie.",
                         )
                     },
                     singleLine = true,
@@ -438,6 +459,47 @@ fun VoucherEditScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { vm.codeChoices = emptyList() }) { Text("Keinen") } },
+        )
+    }
+
+    vm.ocrProposal?.takeIf { vm.codeChoices.isEmpty() && vm.cropRequest == null }?.let { proposal ->
+        OcrDialog(proposal, onToggle = vm::toggleOcr, onApply = vm::applyOcr, onDismiss = vm::dismissOcr)
+    }
+
+    vm.duplicateWarning?.let { match ->
+        AlertDialog(
+            onDismissRequest = vm::dismissDuplicate,
+            icon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
+            title = { Text("Schon gespeichert?") },
+            text = {
+                Text(
+                    "Bereits gespeichert: „${match.existing.displayTitle}“" +
+                        (if (match.existing.isActive) "" else " (schon eingelöst)") +
+                        " – ${match.reason.label}. Vermutlich ist das derselbe Gutschein.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.dismissDuplicate(); onOpenExisting(match.existing.id) }) { Text("Vorhandenen öffnen") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = vm::dismissDuplicate) { Text("Abbrechen") }
+                    TextButton(onClick = { vm.save(onDone, force = true) }) { Text("Trotzdem speichern") }
+                }
+            },
+        )
+    }
+
+    if (iconPicker) {
+        val overrides = LocalIconOverrides.current
+        val key = categoryKeyOf(d.category)
+        IconPickerDialog(
+            categoryLabel = d.category.trim().ifEmpty { "neu" },
+            current = Category.forVoucher(d, overrides),
+            isCustom = key.isNotEmpty() && key in overrides,
+            onPick = { vm.choosePictogram(it); if (key.isEmpty()) iconPicker = false },
+            onReset = { vm.resetPictogram(); iconPicker = false },
+            onDismiss = { iconPicker = false },
         )
     }
 
@@ -772,5 +834,55 @@ private fun ManualCodeDialog(initial: String, onDismiss: () -> Unit, onSave: (St
         },
         confirmButton = { TextButton(enabled = value.isNotBlank(), onClick = { onSave(value.trim(), format) }) { Text("Übernehmen") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+    )
+}
+
+@Composable
+private fun OcrDialog(
+    proposal: OcrProposal,
+    onToggle: (OcrField) -> Unit,
+    onApply: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.AutoMirrored.Outlined.TextSnippet, contentDescription = null) },
+        title = { Text("Erkannt aus ${proposal.source}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "Was soll übernommen werden? Vorausgewählt sind nur leere Felder.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                proposal.items.forEach { item ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onToggle(item.field) }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = item.checked, onCheckedChange = { onToggle(item.field) })
+                        Column(Modifier.weight(1f)) {
+                            Text(item.field.label, style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                item.value,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontFamily = if (item.field == OcrField.CODE || item.field == OcrField.PIN) FontFamily.Monospace else null,
+                                maxLines = 2,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onApply, enabled = proposal.items.any { it.checked }) { Text("Übernehmen") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Nichts übernehmen") } },
     )
 }

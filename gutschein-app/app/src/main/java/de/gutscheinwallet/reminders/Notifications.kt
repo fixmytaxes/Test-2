@@ -31,6 +31,7 @@ import java.time.LocalDate
 object Notifications {
     const val CHANNEL_DEADLINES = "deadlines"
     const val CHANNEL_MONTHLY = "monthly"
+    const val CHANNEL_NEARBY = "nearby"
     private const val MONTHLY_ID = 1
 
     const val EXTRA_VOUCHER_ID = "voucher_id"
@@ -53,6 +54,13 @@ object Notifications {
                 context.getString(R.string.channel_monthly),
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply { description = context.getString(R.string.channel_monthly_desc) },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_NEARBY,
+                context.getString(R.string.channel_nearby),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply { description = context.getString(R.string.channel_nearby_desc) },
         )
     }
 
@@ -96,6 +104,30 @@ object Notifications {
             .setContentIntent(openVoucher(context, voucher.id))
             .build()
         post(context, (NOTIFICATION_BASE + voucher.id).toInt(), notification)
+    }
+
+    /** Hinweis „Du bist in der Nähe von …“ mit Wert und Frist. */
+    fun showNearby(context: Context, voucher: Voucher, today: LocalDate) {
+        if (!canPost(context)) return
+        val place = voucher.placeName.ifBlank { voucher.issuer.ifBlank { voucher.displayTitle } }
+        val details = listOfNotNull(
+            voucher.displayTitle.takeIf { it != place },
+            voucher.currentCents?.let { "${formatEuro(it)} Guthaben" },
+            voucher.relevantDeadline(today)?.let { "bis ${it.date.formatDe()}" },
+        ).joinToString(" · ")
+        val notification = NotificationCompat.Builder(context, CHANNEL_NEARBY)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(ContextCompat.getColor(context, R.color.brand))
+            .setContentTitle("Gutschein in der Nähe: $place")
+            .setContentText(details.ifBlank { "Du hast hier noch einen Gutschein." })
+            .setStyle(NotificationCompat.BigTextStyle().bigText(
+                listOf(details, voucher.address).filter { it.isNotBlank() }.joinToString("\n"),
+            ))
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setAutoCancel(true)
+            .setContentIntent(openVoucher(context, voucher.id))
+            .build()
+        post(context, (NEARBY_BASE + voucher.id).toInt(), notification)
     }
 
     fun showMonthly(context: Context, active: List<Voucher>, today: LocalDate): Boolean {
@@ -170,4 +202,5 @@ object Notifications {
     }
 
     private const val NOTIFICATION_BASE = 1000L
+    private const val NEARBY_BASE = 500_000L
 }

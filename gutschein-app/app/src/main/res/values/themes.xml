@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.GutscheinWallet" parent="android:Theme.Material.Light.NoActionBar">
+    <!-- AppCompat-Basis: nötig für den Fingerabdruck-Dialog der App-Sperre auf Android 8/8.1 -->
+    <style name="Theme.GutscheinWallet" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:windowBackground">@color/window_light</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>

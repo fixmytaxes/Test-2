@@ -57,6 +57,11 @@ import de.gutscheinwallet.ui.components.EmptyState
 import de.gutscheinwallet.ui.components.StatTile
 import de.gutscheinwallet.ui.components.CategoryFilterRow
 import de.gutscheinwallet.ui.components.VoucherCard
+import de.gutscheinwallet.ui.components.LocalIconOverrides
+import de.gutscheinwallet.ui.setup.SetupBanner
+import de.gutscheinwallet.ui.setup.rememberSetupStatus
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import de.gutscheinwallet.ui.components.categoryOptions
 import de.gutscheinwallet.ui.components.withCategory
 import de.gutscheinwallet.ui.theme.Warning
@@ -84,8 +89,14 @@ fun WalletScreen(
     container: AppContainer,
     onOpen: (Long) -> Unit,
     onAdd: (VoucherDirection) -> Unit,
+    onOpenSetup: () -> Unit = {},
 ) {
     val vm = appViewModel { WalletViewModel(container.repository) }
+    val settings by container.settings.settings.collectAsStateWithLifecycle(initialValue = null)
+    val setup = rememberSetupStatus()
+    val scope = rememberCoroutineScope()
+    val showSetupBanner = settings?.let { it.onboardingDone && !it.setupBannerDismissed } == true &&
+        setup != null && !setup.criticalOk
     val all by vm.vouchers.collectAsStateWithLifecycle()
     val today = remember { LocalDate.now() }
 
@@ -99,7 +110,7 @@ fun WalletScreen(
 
     val vouchers = all.orEmpty()
     val ofTab = vouchers.filter { it.direction == tab }
-    val options = categoryOptions(ofTab.filter { it.isActive != showRedeemed })
+    val options = categoryOptions(ofTab.filter { it.isActive != showRedeemed }, LocalIconOverrides.current)
     // Kategorie aus anderem Reiter/Archiv, die es hier nicht gibt -> wie „Alle“
     val category = categoryFilter?.takeIf { key -> options.any { it.key == key } }
     val active = ofTab.filter { it.isActive }.withCategory(category)
@@ -175,6 +186,14 @@ fun WalletScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (showSetupBanner) {
+                item(key = "setup-banner") {
+                    SetupBanner(
+                        onOpen = onOpenSetup,
+                        onDismiss = { scope.launch { container.settings.setSetupBannerDismissed(true) } },
+                    )
+                }
+            }
             item {
                 PrimaryTabRow(selectedTabIndex = tab.ordinal, containerColor = Color.Transparent) {
                     VoucherDirection.entries.forEach { d ->
